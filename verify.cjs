@@ -35,7 +35,14 @@ const url='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabo
 for(const k of ['downloadURL','updateURL'])assert.equal(field(k),url);
 assert.ok(read('README.md').includes('('+url+')'));
 for(const key of ['CrackHistory.library','crackHistory.preferences.v1','crackHistory.titles.v1.','crackHistory.cast.v1.'])assert.ok(js.includes(key));
-const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,BookList,reconnect,tryWindow,checkpoint}')();
+const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,BookList,reconnect,tryWindow,checkpoint,savedCounts}')();
+const record={state:'active',request:{number:1},method:'대화 경로',response:{number:2},
+ link:{path:{status:'selected',reason:'route'},parts:[{number:2},{number:3}],candidates:[],earlier:[],edges:[]}};
+const totals=api.savedCounts([record,{...record,state:'deleted'},{...record,state:'excluded'},{state:'active',request:{number:5}}]);
+assert.equal(totals.continuation.linked,1);
+assert.equal(totals.livePath.selected,1);
+assert.equal(totals.diary.requests,2);
+assert.equal(totals.diary.unlinked,1);
 const [a,b]=api.DiaryAuthors.analyze({entries:[{text:'가람의 일기',count:1},{request:'/일기 하늘',text:'일기',count:1}]}).decisions;
 assert.equal(a.state,'suggested');assert.equal(b.state,'review');
 const rows=api.DiaryList.list(['[2035.05.01]\n오늘은 맑았다.','오늘은 흐렸다.'].map(text=>({text,authorName:'가람'})));
