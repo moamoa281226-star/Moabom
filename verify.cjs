@@ -70,6 +70,33 @@ assert.equal(cards.filter(c=>c.list.authorName==='로라 힐').length,2);
 assert.equal(cards[0].list.title,'내 제목');
 assert.equal(cards[1].list.title,'로라 힐의 일기 02');
 assert.match(cards[2].list.authorName,/확인 필요/);
+// Room-local overrides must not change the input decisions or other rooms.
+{
+ const {facts,makeRule,resolve}=api.BookList;
+ const named=(name,kind='title')=>({kind,choices:[{raw:name,name}]});
+ const automatic=facts({names:['구름'],state:'suggested',evidence:[named('구름')]});
+ const item={uid:'d1',writer:automatic},next={uid:'d2',writer:automatic};
+ const rule=makeRule(item,'하늘','alias',false,true,[item,next],{},2);
+ const edits={authorRules:[rule]};
+ assert.equal(resolve(automatic,'d1',edits).group,'하늘');
+ assert.equal(resolve(automatic,'d2',edits).group,'구름');
+ assert.equal(resolve(automatic,'d3',edits).group,'하늘');
+ assert.equal(resolve(automatic,'d3',{}).group,'구름');
+ assert.equal(resolve(automatic,'d3',{...edits,d3:{author:'달빛'}}).group,'달빛');
+ const clash=facts({names:['구름'],state:'review',reason:'conflict',evidence:[named('구름'),named('별빛','signature')]});
+ assert.equal(resolve(clash,'d3',edits).source,'hold');
+ const target={uid:'d4',writer:facts({names:['하늘'],state:'suggested',evidence:[named('하늘')]})};
+ assert.throws(()=>makeRule(target,'구름','alias',true,true,[target],edits,4),/순환/);
+ assert.throws(()=>makeRule(item,'별빛','alias',true,true,[item],edits,4));
+ const request=facts({names:['구름'],state:'review',reason:'requestOnly',evidence:[named('구름','request')]});
+ const first={uid:'d1',writer:request};
+ const same=makeRule(first,'구름','same',true,true,[first],{},1);
+ assert.equal(resolve(request,'d3',{authorRules:[same]}).state,'suggested');
+ assert.equal(resolve(request,'d3',{authorRules:[same,rule]}).group,'하늘');
+ const other=facts({names:['별빛'],state:'review',reason:'requestConflict',evidence:[named('구름','request'),named('별빛')]});
+ assert.equal(resolve(other,'d3',{authorRules:[same]}).source,'hold');
+ assert.equal(resolve(facts({state:'unknown',evidence:[]}),'d3',edits).state,'unknown');
+}
 assert.equal(api.analyzeRoomAuthors('two',entries,ctx).decisions[0].names[0],'Laura Hill');
 assert.equal(api.analyzeRoomAuthors('one',entries,{...ctx,mixed:true}).identityStatus,'skipped');
 const compare=(people,persona=[])=>api.RoomIdentity.build({roomId:'one',people,persona}).compare('Cloud','가람').state;
