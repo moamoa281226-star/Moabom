@@ -127,4 +127,18 @@ for(const extra of [{regenerated:true},{isDeleted:true},{deletedAt:1},{isActive:
   assert.equal(branchCheck(['A'],['A'],extra),false);
 tail[25].raw.content='수정';
 assert.equal(check(),false);
+// Exercise the shipped view with plain, synthetic text and a filtered second entry.
+const viewStart=js.indexOf('const MoabomUI02 =');
+const viewEnd=js.indexOf('  const shelf=(()=>',viewStart);
+assert.ok(viewStart>0&&viewEnd>viewStart);
+const ui=Function(js.slice(viewStart,viewEnd)+';return MoabomUI02')();
+const sample=ui.render({rows:['one','two'].map(uid=>({uid,baseTitle:'글 '+uid,body:'<img> [가] [가]'})),
+ current:'two',visible:['two'],query:'[가]',narrow:true,reading:true,version});
+assert.equal(sample.solo,true);
+assert.deepEqual(sample.ids,['one','two']);
+assert.ok(sample.list.includes('data-a="d1"')&&!sample.list.includes('data-a="d0"'));
+assert.equal(sample.reader.split('<mark>').length,3);
+assert.ok(!sample.reader.includes('<img>'));
+assert.ok(sample.header.includes(version));
+assert.ok(!/호숫가의 여름|location\.reload\(|document\.onclick\s*=/.test(js.slice(viewStart)));
 console.log('Moabom '+version+' OK',files);
