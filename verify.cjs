@@ -100,6 +100,24 @@ assert.equal(check({rounds:5}),false);
 assert.equal(check({fullAt:0}),false);
 assert.equal(check({livePath:{multiple:1}}),false);
 assert.equal(check({},[{id:'added',raw:{parentMessageId:'outside'}},...tail]),false);
+function branchCheck(previous,recent,extra={}){
+  const row=(branch,i)=>({id:'new'+i,branch,raw:{branchId:branch,...extra}});
+  const overlap=tail.map((m,i)=>({...m,branch:previous[i],raw:{...m.raw,branchId:previous[i]}}));
+  return check({trail:api.checkpoint(overlap)},[...recent.map(row),...overlap]);
+}
+assert.equal(branchCheck([], [null,undefined]),true);
+assert.equal(branchCheck([], ['A','A']),true);
+assert.equal(branchCheck([], ['A','B']),false);
+assert.equal(branchCheck([], ['A',null,'B']),false);
+assert.equal(branchCheck(['A'], ['A','A']),true);
+assert.equal(branchCheck(['A'], ['B','B']),false);
+assert.equal(branchCheck([null,'A'], ['B']),false);
+assert.equal(branchCheck(['A','B'], ['A']),false);
+assert.equal(branchCheck([], [0,0]),true);
+assert.equal(branchCheck([], [0,1]),false);
+assert.equal(branchCheck([], [{}]),false);
+for(const extra of [{regenerated:true},{isDeleted:true},{deletedAt:1},{isActive:false}])
+  assert.equal(branchCheck(['A'],['A'],extra),false);
 tail[25].raw.content='수정';
 assert.equal(check(),false);
 console.log('Moabom '+version+' OK',files);

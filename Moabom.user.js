@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.4.16
+// @version      0.4.17
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -260,7 +260,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.4.16', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.4.17', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -5208,12 +5208,21 @@ return {one,list,fromSection};
     if(boundary<0)return false;
     const cut=old.count-(boundary-added);
     const tail=rows.slice(0,boundary+1),ids=new Set(tail.map(m=>m.id)),turns=new Set(tail.map(m=>String(m.turn||'')));
+    // Check every new row and the verified overlap. Missing IDs do not reset
+    // the last known branch. A mismatch keeps pagination running to the end.
+    let branch;
+    for(const m of rows){
+      const id=m.branch;
+      if(id==null||id==='')continue;
+      if(!Number.isSafeInteger(id)&&(typeof id!=='string'||!id.trim()))return false;
+      if(branch!==undefined&&id!==branch)return false;
+      branch=id;
+    }
     for(const m of rows.slice(0,added)){
       const r=m.raw;
       if(r.regenerated||r.isDeleted||r.deletedAt||r.isActive===false||
          [r.parentMessageId,r.replyToMessageId,r.continuationOf].some(x=>x&&!ids.has(String(x)))||
-         (r.parentTurnId&&!turns.has(String(r.parentTurnId)))||
-         (m.branch&&rows[added].branch&&m.branch!==rows[added].branch))return false;
+         (r.parentTurnId&&!turns.has(String(r.parentTurnId))))return false;
     }
     for(const e of old.entries){
       if(e.state==='deleted')continue;
@@ -7996,7 +8005,7 @@ function extractCast(sources) {
   btn('copy').onclick = async () => {
     const current = run, origin=session;
     if (!current && !origin.book?.continuation) return;
-    const report = JSON.stringify({...(current?.d??{version:'0.4.16',saved:true,livePath:origin.book.livePath,continuation:origin.book.continuation}),bodyAnalysis:bodyReport(origin)},null,2);
+    const report = JSON.stringify({...(current?.d??{version:'0.4.17',saved:true,livePath:origin.book.livePath,continuation:origin.book.continuation}),bodyAnalysis:bodyReport(origin)},null,2);
     try {
       await navigator.clipboard.writeText(report);
       if (current === run && origin===session) btn('copy').textContent = '복사됨';
