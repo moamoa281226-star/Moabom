@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.4.15
+// @version      0.4.16
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -260,7 +260,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.4.15', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.4.16', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -339,6 +339,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
         }
         if (cursors.has(cursor)) fail('다음 위치 반복');
         cursors.add(cursor);
+        if(tryWindow(run))return;
         if (d.pages >= 1000) fail('안전 한도 1,000묶음 도달');
         progress();
         await pause(signal);
@@ -524,7 +525,7 @@ return Object.freeze({liveLine,prepare,fromRun})
     const users = new Map(), index = new Map(), results = [];
     const tags = (prefix,...ids) => ids.filter(v=>typeof v==='string' && v || Number.isSafeInteger(v)).map(v=>prefix+v);
     rows.forEach((m,i)=>{
-      m.number=i+1;
+      m.number=i+1+(run.offset||0);
       if (m.role!=='user') return;
       const u={m, candidates:[], fields:inputs(m.raw)};
       users.set(m,u);
@@ -857,7 +858,7 @@ const DiarySeams = (() => {
       // 첫 매칭이 연속 구간의 맨 뒤라면 자동으로 앞글을 합치지 않고 비교 대상으로 둔다.
       const earlier=[];
       for(let j=start.number-2;!u.route && j>=u.m.number;j--){
-        const m=rows[j];
+        const m=rows[j-(run.offset||0)];
         if(m.role!=='ai'||m.pending||m.raw.quoted||m.raw.regenerated||m.raw.isError||
           (m.branch&&start.branch&&m.branch!==start.branch)||links.has(m.id)) break;
         if(!u.candidates.some(c=>c.a===m)) break;
@@ -917,31 +918,116 @@ const DiarySeams = (() => {
       };
     });
   }
-  async function library(id,change) {
+  async function library(id,change){
     const db=await openLibrary();
-    try {
+    try{
       return await new Promise((resolve,reject)=>{
-        const tx=db.transaction(change?['rooms','choices']:['rooms','choices','reading'],change?'readwrite':'readonly');
-        const rooms=tx.objectStore('rooms'), choices=tx.objectStore('choices');
-        const old=rooms.get(id), position=change?null:tx.objectStore('reading').get(id), previous=choices.get(id);
+        const names=['rooms','choices','reading','analysis','edits'];
+        const tx=db.transaction(names,change?'readwrite':'readonly');
+        const reads=names.map(k=>tx.objectStore(k).get(id));
         let result,failure;
         tx.oncomplete=()=>resolve(result);
-        tx.onabort=()=>reject(failure || tx.error || new Error('abort'));
-        previous.onsuccess=()=>{
-          try {
-            result={book:old.result,picks:previous.result||[],position:position?.result};
-            if(result.book && (result.book.schema!==1 || result.book.id!==id ||
-              !Array.isArray(result.book.entries))) throw new Error('schema');
-            if(change) {
-              result=change(result);
-              rooms.put(result.book,id);
-              choices.put(result.picks,id);
+        tx.onabort=()=>reject(failure||tx.error||new Error('abort'));
+        reads.at(-1).onsuccess=()=>{
+          try{
+            const [book,picks=[],position,catalog,edits={}]=reads.map(r=>r.result);
+            if(book&&(book.schema!==1||book.id!==id||!Array.isArray(book.entries)))throw Error('schema');
+            if(catalog&&(!catalog.groups||catalog.format>INDEX_FORMAT||!Array.isArray(catalog.issues)))throw Error('schema');
+            result={book,picks,position,catalog,edits};
+            if(change){
+              const update=change(result);
+              for(const [i,k] of ['book','picks','position','catalog','edits'].entries()){
+                if(update[k]!==undefined){
+                  const req=tx.objectStore(names[i]).put(update[k],id);
+                  req.onerror=()=>{failure=req.error};
+                }
+              }
+              result={...result,...update};
             }
-          } catch(e) {failure=e;tx.abort();}
+          }catch(e){failure=e;tx.abort()}
         };
       });
-    } finally {db.close();}
+    }finally{db.close()}
   }
+  function verifyRevision(s,stored){
+    if(s.id!==room()||session!==s||stored.book?.revision!==s.book?.revision||
+      stored.catalog?.serial!==s.catalog?.serial||stored.catalog?.format!==s.catalog?.format||
+      (stored.edits.version||0)!==(s.edits?.version||0))throw Error('stale');
+  }
+  function installIndex(s,{catalog,edits,position}){
+    s.catalog=catalog;s.edits=edits;
+    if(position)s.position=position;
+    s.titles=Object.fromEntries(Object.entries(edits).filter(([,v])=>v?.title).map(([id,v])=>[id,v.title]));
+  }
+  function showIssues(s){
+    const issues=s.catalog?.issues||[],box=btn('editIssues');
+    box.hidden=!issues.length;
+    box.replaceChildren();
+    if(!issues.length)return;
+    line(box,'summary','이전 편집 정보 확인 · '+issues.length+'건');
+    for(const issue of issues){
+      line(box,'p',issue.kind==='merge'?'합치기 또는 분리 때 적용을 보류한 항목 · '+issue.fields.map(f=>({title:'제목',author:'작성자',excluded:'목록 제외'}[f])).join(', '):'같은 일기인지 불확실해 이전 값을 보관했습니다.');
+      for(const id of issue.ids){
+        const x=s.edits[id]||{};
+        line(box,'div',[id,x.title,x.author,x.favorite?'즐겨찾기':'',x.excluded?'목록 제외':''].filter(Boolean).join(' · '));
+      }
+    }
+  }
+  function saveTitle(value){
+    const s=session,item=s.units?.[s.index];
+    if(!item?.uid||room()!==s.id||!s.catalog||s.stale)return;
+    const uid=item.uid;
+    s.titles={...s.titles,[uid]:value};
+    s.writing++;
+    commitList(s);
+    btn('listNotice').textContent='제목 저장 중…';
+    savedStatus();
+    s.queue=s.queue.then(async()=>{
+      const update={...s.edits,[uid]:{...s.edits[uid],title:value},version:(s.edits.version||0)+1};
+      try{
+        await library(s.id,stored=>{verifyRevision(s,stored);return {edits:update}});
+        s.edits=update;
+        s.titles[uid]=value;
+        if(session===s&&item===s.units[s.index]&&s.writing===1){
+          btn('listTitle').value=value;
+          btn('listNotice').textContent=value?'제목 저장됨':'기본 제목 적용됨';
+        }
+      }catch(e){
+        s.titles[uid]=s.edits[uid]?.title||'';
+        s.stale=e.message==='stale';
+        s.error='제목 저장 실패 · '+storageError(e);
+        if(session===s){commitList(s);btn('listNotice').textContent=s.error}
+      }finally{
+        s.writing--;
+        if(session===s)savedStatus();
+      }
+    });
+  }
+  function anchorAt(item){
+    const node=btn('rText'),text=item.piece?.body;
+    if(!text||node.textContent!==text||node.firstChild?.nodeType!==3||!page.clientHeight)return;
+    const lines=paragraphs(text),range=document.createRange();
+    const top=page.getBoundingClientRect().top;
+    let lo=0,hi=lines.length;
+    while(lo<hi){
+      const i=(lo+hi)>>1;
+      range.setStart(node.firstChild,lines[i].start);range.collapse(true);
+      if(range.getBoundingClientRect().top<=top+4)lo=i+1;else hi=i;
+    }
+    return lines[Math.max(0,lo-1)]?.key;
+  }
+  function seekParagraph(item,key){
+    const node=btn('rText'),text=item.piece?.body;
+    if(!text||node.textContent!==text||node.firstChild?.nodeType!==3||!page.clientHeight)return;
+    const match=paragraphs(text).find(p=>p.key===key);
+    if(!match)return;
+    const range=document.createRange();
+    range.setStart(node.firstChild,match.start);range.collapse(true);
+    page.scrollTop+=range.getBoundingClientRect().top-page.getBoundingClientRect().top;
+    track();
+  }
+
+
   // 원본 대화 전체, 로그인 정보, 임의의 사용자 프로필은 복제하지 않는다.
 // standalone offline module · DiaryBody
 const DiaryBody = (()=>{
@@ -3657,7 +3743,7 @@ const DiarySplit=(()=>{
         if(last) {
           record.lastResponse=last;
           record.lastLink=prev?.response?prev.link:prev?.lastLink;
-          if(!seen.has(last.id)) record.reason='응답 원본 삭제 · '+record.reason;
+          if(!seen.has(last.id)) record.reason='응답 원본 삭제 또는 경로 이탈 여부 미확인 · '+record.reason;
         }
       }
       entries.push(record);
@@ -3667,7 +3753,7 @@ const DiarySplit=(()=>{
     const hidden=new Set([...prior.keys()].filter(id=>seen.get(id)?.role==='user'));
     const refreshed=new Map();
     if(hidden.size){
-      const shadow={rows:[...seen.values()],d:{complete:true},
+      const shadow={rows:[...seen.values()],offset:Math.max(0,(seen.values().next().value?.number||0)-seen.size),d:{complete:true},
         choices:new Map([...picks].map(([q,a])=>[seen.get(q),seen.get(a)]))};
       analyze(shadow,[],hidden);
       for(const r of buildBook(shadow).records)
@@ -3681,7 +3767,7 @@ const DiarySplit=(()=>{
       [...archivedStarts,...records.map(r=>r.response?.id||r.link?.parts[0]?.id).filter(Boolean)]):null;
     for(const prev of prior.values()) {
       const found=seen.get(prev.request.id);
-      const state=found?'excluded':'deleted';
+      const state=found?'excluded':'deleted'; // Legacy tombstone means absent from this full snapshot only.
       if(prev.state!==state) delta[state]++;
       if(refreshed.has(prev.request.id)){
         const record=refreshed.get(prev.request.id);
@@ -3724,7 +3810,7 @@ const DiarySplit=(()=>{
     if(!current?.d.complete || current.busy) return false;
     const d=current.d;
     return !d.noId && !d.conflicts && !d.pending && !d.reversedTime && !d.empty &&
-      !d.other && !d.cursorPresent && !(d.screenKeys && !d.uniqueRows);
+      !d.other && (!d.cursorPresent||d.partial) && !(d.screenKeys && !d.uniqueRows);
   }
 /* Moabom Author Lab 0.2.0 | no I/O. One index per room and account. */
 const DiaryAuthors = (() => {
@@ -5082,11 +5168,11 @@ return {one,list,fromSection};
       return {state,group,names,reason:d?.reason||'noDecision'};
     }
 
-    function assign(cards,byId,titles){
-      const pieces=cards.filter(c=>c.piece);
+    function assign(cards,byId,titles,edits={}){
+      const pieces=cards.filter(c=>c.piece&&!edits[c.uid]?.excluded);
       const data=DiaryList.list(pieces.map(c=>{
         const d=byId?.get(AuthorAdapter.diaryId(c.piece));
-        const result=classification(d);
+        const result=edits[c.uid]?.author?{state:'suggested',group:edits[c.uid].author,names:[edits[c.uid].author],reason:'personal'}:classification(d);
         c.classification=result;
         return {authorName:result.group,meta:c.meta,customTitle:titles[c.uid]};
       }));
@@ -5094,6 +5180,260 @@ return {one,list,fromSection};
     }
     return {prepare,assign};
   })();
+
+  // A cursor proves pagination, not a fixed history snapshot. Only accept an
+  // append after comparing two complete overlapping pages in server order.
+  function fingerprint(text){
+    let a=2166136261,b=5381;
+    for(let i=0;i<text.length;i++){
+      a=Math.imul(a^text.charCodeAt(i),16777619);
+      b=Math.imul(b,33)^text.charCodeAt(i);
+    }
+    return text.length+'.'+(a>>>0)+'.'+(b>>>0);
+  }
+  function stamp(m){return fingerprint(JSON.stringify(m.raw))}
+  function checkpoint(rows){
+    return rows.slice(0,180).map(m=>[m.id,stamp(m)]);
+  }
+  function tryWindow(run){
+    const old=run.baseline,trail=old?.trail;
+    if(!trail||trail.length<120||run.rows.length<120||run.d.conflicts||run.d.noId||
+      run.d.pending||run.d.reversedTime||run.d.duplicates||old.livePath?.multiple||
+      old.rounds>=5||Date.now()-old.fullAt>=7*86400000)return false;
+    const rows=run.rows,added=rows.findIndex(m=>m.id===trail[0][0]);
+    if(added<0||added+120>rows.length||old.count<=rows.length-added)return false;
+    if(rows.length-added>trail.length||!trail.slice(0,rows.length-added).every(([id,sign],i)=>rows[i+added].id===id&&stamp(rows[i+added])===sign))return false;
+    // Re-evaluate the most recent user turns, including the previous trailing response.
+    const boundary=rows.findIndex((m,i)=>i>=added+59&&i<added+110&&m.role==='user');
+    if(boundary<0)return false;
+    const cut=old.count-(boundary-added);
+    const tail=rows.slice(0,boundary+1),ids=new Set(tail.map(m=>m.id)),turns=new Set(tail.map(m=>String(m.turn||'')));
+    for(const m of rows.slice(0,added)){
+      const r=m.raw;
+      if(r.regenerated||r.isDeleted||r.deletedAt||r.isActive===false||
+         [r.parentMessageId,r.replyToMessageId,r.continuationOf].some(x=>x&&!ids.has(String(x)))||
+         (r.parentTurnId&&!turns.has(String(r.parentTurnId)))||
+         (m.branch&&rows[added].branch&&m.branch!==rows[added].branch))return false;
+    }
+    for(const e of old.entries){
+      if(e.state==='deleted')continue;
+      if(e.request.number>=cut&&!ids.has(e.request.id))return false;
+      if(e.request.number<cut&&(ids.has(e.request.id)||ids.has(e.response?.id)||
+         e.link?.parts?.some(p=>ids.has(p.id))))return false;
+    }
+    run.offset=old.count+added-rows.length;
+    run.cut=cut;
+    run.d.partial=true;
+    run.d.complete=true;
+    run.d.status='최근 구간 확인 완료 · 이전 기록 120개 일치';
+    return true;
+  }
+  function reconcileBook(old,snap,current,merged){
+    const partial=current.d.partial;
+    let prior=old,head=[];
+    if(partial){
+      const inWindow=e=>e.request.number>=current.cut&&current.seen.has(e.request.id);
+      head=old.entries.filter(e=>!inWindow(e));
+      prior={...old,entries:old.entries.filter(inWindow)};
+      snap.records=snap.records.filter(r=>r.request.number>=current.cut);
+    }
+    const book=mergeBook(prior,snap,current.seen,merged);
+    book.entries=head.concat(book.entries);
+    book.trail=checkpoint(current.rows);
+    if(partial&&book.trail.length<180){
+      const added=book.trail.findIndex(([id])=>id===old.trail[0][0]);
+      book.trail=book.trail.slice(0,added).concat(old.trail).slice(0,180);
+    }
+    book.fullAt=partial?old.fullAt:book.completedAt;
+    book.rounds=partial?old.rounds+1:0;
+    book.count+=current.offset||0;
+    book.partial=!!partial;
+    return book;
+  }
+
+  // Bump when persisted split coordinates or preview/date rules change.
+  const INDEX_FORMAT=1;
+  const responseKey=e=>JSON.stringify([e.request.id,e.response?.id]);
+  const normalizedBody=s=>s.normalize('NFC').replace(/\s/g,'');
+  function similarity(a,b){
+    if(a===b)return 1;
+    if(!a||!b)return 0;
+    const short=Math.min(a.length,b.length),long=Math.max(a.length,b.length);
+    if(short<12){
+      let left=0,right=0;
+      while(left<short&&a[left]===b[left])left++;
+      while(right<short-left&&a.at(-1-right)===b.at(-1-right))right++;
+      return long>=7&&long-left-right<=1 ? .88 : 0;
+    }
+    if(short/long<.64)return 0;
+    const bags=new Map();
+    for(let i=2;i<a.length;i++){
+      const gram=a.slice(i-2,i+1);
+      bags.set(gram,(bags.get(gram)||0)+1);
+    }
+    let common=0;
+    for(let i=2;i<b.length;i++){
+      const gram=b.slice(i-2,i+1),left=bags.get(gram);
+      if(left){common++;bags.set(gram,left-1)}
+    }
+    return 2*common/(a.length+b.length-4);
+  }
+  function reconnect(old,fresh,edits,allocate,issues){
+    // Within one request + same initial response only. Never use author or ordinal as identity.
+    const before=new Set(old),after=new Set(fresh);
+    function bind(p,n){
+      n.uid=p.uid;
+      n.previous=[...new Set([...(p.previous||[]),p.legacy])].filter(k=>k!==n.legacy);
+      before.delete(p);after.delete(n);
+    }
+    for(const n of fresh){
+      const exact=old.find(p=>p.legacy===n.legacy);
+      if(exact&&before.has(exact))bind(exact,n);
+    }
+    for(const n of after){
+      const candidates=[...before].filter(p=>p.previous?.includes(n.legacy));
+      if(candidates.length===1&&[...after].filter(other=>candidates[0].previous.includes(other.legacy)).length===1)
+        bind(candidates[0],n);
+    }
+    function reshape(){
+      const a=[...before],b=[...after];
+      if(!a.length||!b.length||(a.length===1)===(b.length===1))return false;
+      if(!a.every(p=>p.text)||!b.every(n=>n.text))return false;
+      const whole=a.length===1?a[0]:b[0],many=a.length===1?b:a;
+      // Heading removal during reanalysis is acceptable only when the
+      // remaining ordered passages also cover the combined text.
+      const passages=many.map(p=>whole.text.includes(p.text)?p.text:
+        p.text.replace(/^#{1,6}[\p{L}.]{1,32}?의일기/u,''));
+      let cursor=0;
+      for(const p of passages){
+        const at=whole.text.indexOf(p,cursor);
+        if(at<0||!p.length)return false;
+        cursor=at+p.length;
+      }
+      if(similarity(whole.text,passages.join(''))<.88)return false;
+      const src=a.map(p=>edits[p.uid]||{}),merged={},conflicts=[];
+      if(src.some(e=>e.favorite))merged.favorite=true;
+      for(const field of ['title','author','excluded']){
+        const vals=new Set(src.map(e=>field==='excluded'?!!e[field]:e[field]).filter(v=>v!=null&&v!==''));
+        if(vals.size===1)merged[field]=[...vals][0];
+        if(vals.size>1)conflicts.push(field);
+      }
+      for(const [i,n] of b.entries()){
+        n.uid=allocate();
+        n.parents=a.map(p=>p.uid);
+        const edit={...merged};
+        if(i)delete edit.title;
+        if(a.length===1&&edit.author&&(!n.hint||n.hint!==whole.hint)){
+          delete edit.author;
+          if(!conflicts.includes('author'))conflicts.push('author');
+        }
+        edits[n.uid]=edit;
+      }
+      if(conflicts.length)issues.push({kind:'merge',fields:conflicts,ids:a.map(p=>p.uid),targets:b.map(n=>n.uid)});
+      before.clear();after.clear();return true;
+    }
+    if(!reshape()){
+      const scores=[];
+      for(const p of before)for(const n of after){
+        const score=p.text&&n.text?similarity(p.text,n.text):0;
+        if(score>.57)scores.push({p,n,score});
+      }
+      for(const x of scores){
+        if(x.score<.76||scores.some(y=>y!==x&&(y.p===x.p||y.n===x.n)&&y.score>x.score-.13))continue;
+        if(before.has(x.p)&&after.has(x.n))bind(x.p,x.n);
+      }
+      reshape();
+    }
+    for(const n of after)n.uid=allocate();
+    const lost=[...before].filter(p=>Object.keys(edits[p.uid]||{}).length);
+    if(lost.length)issues.push({kind:'uncertain',ids:lost.map(p=>p.uid),targets:[...after].map(n=>n.uid)});
+  }
+
+  function preparedSource(item){
+    const parts=item.source.link?.parts?.length?item.source.link.parts:[item.source.response];
+    return prepareReading(bodyInput(parts,item.projection,item.body),item.projection).input.text;
+  }
+  function descriptor(e,key){
+    return fingerprint(JSON.stringify([key,e.request.text,e.request.number,e.response.number,
+      e.response.text,e.link,e.inputs,e.method,e.response.raw?.layout]));
+  }
+  function restored(item,g){
+    if(!g||g.format!==INDEX_FORMAT||g.sign!==descriptor(item.source,item.key))return;
+    const text=preparedSource(item),source=item.source;
+    const parts=source.link?.parts?.length?source.link.parts:[source.response];
+    const entries=g.rows.map(r=>({...r.piece,body:r.piece.spans.map(s=>text.slice(s.start,s.end)).join('\n'),
+      origin:{requestText:source.request.text,requestNumber:source.request.number,method:source.method,
+        responseNumber:source.response.number,parts:parts.map(p=>({id:p.id,number:p.number})),
+        edges:source.link?.edges||[],inputs:source.inputs||[]}}));
+    if(entries.some((e,i)=>fingerprint(e.body)!==g.rows[i].hash))return;
+    const cards=entries.map((piece,i)=>({...item,responseUnit:item,piece,pieceCount:entries.length,
+      uid:g.rows[i].uid,meta:g.rows[i].meta,preview:g.rows[i].meta.preview.text}));
+    return {cards,split:{entries}};
+  }
+  function legacyText(e,p){
+    if(!e)return '';
+    const parts=e.link?.parts?.length?e.link.parts:[e.response];
+    return normalizedBody(p.sources.map(s=>parts[s.index]?.text?.slice(s.start,s.end)||'').join(''));
+  }
+  async function indexBook(s,book,commands,position){
+    const old=s.catalog||{serial:0,groups:{},issues:[]};
+    const catalog={format:INDEX_FORMAT,serial:old.serial,groups:{...old.groups},issues:old.issues.slice()};
+    const edits={...s.edits},allocate=()=>'d'+(++catalog.serial);
+    const legacy=s.catalog?{}:titlesFor(s);
+    const prior=new Map((s.book?.entries||[]).filter(e=>e.response).map(e=>[responseKey(e),e]));
+    const stats={added:0,changed:0,total:0};
+    let started=Date.now(),reset=false;
+    for(const e of book.entries){
+      if(!e.response||e.state==='deleted'||e.link?.provisional)continue;
+      const hit=e.inputs.map(f=>detect(f.text,commands,f.shortcut)).find(Boolean);
+      const key=responseKey(e),prev=old.groups[key],command=hit?.key||prev?.command||'요청';
+      const sign=descriptor(e,command);
+      if(Date.now()-started>16){await new Promise(resolve=>setTimeout(resolve,0));started=Date.now()}
+      if(prev?.format===INDEX_FORMAT&&prev.sign===sign){
+        if(hit)stats.total+=prev.rows.length;
+        continue;
+      }
+      const item=readingUnits(e,command)[0],split=DiarySplit.inspect(item,DiaryV5Bridge.observe(item));
+      if(!split.entries.length){
+        if(prev?.rows.length&&split.state==='error')throw Error('analysis');
+        continue;
+      }
+      const cards=BookList.prepare(item,split);
+      const rows=cards.map(c=>{
+        const {body,origin,...piece}=c.piece;
+        const hint=body.match(/^\s*[#*\s]*([\p{L} .]{2,40})의\s*일기/mu)?.[1]?.trim();
+        return {piece,meta:c.meta,hash:fingerprint(body),legacy:c.uid,text:normalizedBody(body),hint};
+      });
+      const before=(prev?.rows||[]).map(r=>({...r,text:legacyText(prior.get(key),r.piece)}));
+      reconnect(before,rows,edits,allocate,catalog.issues);
+      for(const [i,r] of rows.entries()){
+        const was=before.find(x=>x.uid===r.uid);
+        if(!s.catalog&&legacy[r.legacy])edits[r.uid]={title:legacy[r.legacy]};
+        if(position?.uid===r.legacy)position={...position,uid:r.uid};
+        if(hit){
+          stats.total++;
+          if(!was)stats.added++;
+          else if(was.hash!==r.hash)stats.changed++;
+        }
+        delete r.text;
+      }
+      if(position?.uid&&before.some(p=>p.uid===position.uid)){
+        const origin=position.uid;
+        const targets=rows.filter(r=>r.uid===origin||r.parents?.includes(origin));
+        const matches=position.anchor?targets.filter(r=>paragraphs(cards[rows.indexOf(r)].piece.body)
+          .filter(p=>p.key===position.anchor).length===1):[];
+        if(matches.length===1&&position.fraction>0)position={...position,uid:matches[0].uid,seek:true};
+        else if(targets.length&&(!targets.some(r=>r.uid===origin&&before.some(p=>p.uid===origin&&p.hash===r.hash)))){
+          position={id:e.request.id,sourceId:e.response.id,uid:targets[0].uid,fraction:0};reset=true;
+        }
+      }
+      catalog.groups[key]={format:INDEX_FORMAT,command,sign,rows};
+    }
+    return {catalog,edits,position,stats,reset};
+  }
+  function paragraphs(text){
+    return [...text.matchAll(/[^\r\n]+/g)].filter(m=>m[0].trim()).map(m=>({start:m.index,key:fingerprint(m[0].trim())}));
+  }
 
   const host = document.createElement('div');
   host.style.cssText = 'all:initial;position:fixed;right:10px;top:14%;z-index:2147483646';
@@ -5385,7 +5725,7 @@ return {one,list,fromSection};
       <header><button id="library">저장 일기</button><button id="all">전체 대화</button><button id="pairs">일기 요청</button><button id="missing">미연결</button><button id="hints">미감지 후보</button></header>
       <nav hidden><button id="first">맨 처음</button><button id="prev">이전</button>
         <button id="next">다음</button><button id="last">최신</button></nav>
-      <small id="range"></small><div id="list" hidden></div>
+      <small id="range"></small><div id="list" hidden></div><details hidden id="editIssues"></details>
     </section>
     <dialog id="castPanel" aria-labelledby="castTitle">
  <div class="castBar"><strong id="castTitle">인물 후보</strong><button id="castClose">닫기</button></div>
@@ -5554,6 +5894,7 @@ return {one,list,fromSection};
   }
   function storageError(e) {
     if(e?.name==='QuotaExceededError') return '저장 공간 부족';
+    if(e?.message==='analysis')return '일기 분리 오류로 저장을 보류했습니다.';
     if(e?.message==='stale') return '다른 탭에서 갱신됨 · 새로고침해 주세요';
     if(e?.message==='blocked') return '다른 크랙 탭을 닫고 새로고침해 주세요';
     if(e?.message==='schema') return '저장 형식 확인 필요';
@@ -5577,10 +5918,10 @@ return {one,list,fromSection};
     s.visible.sort((a,b)=>a.request.number-b.request.number);
   }
   // 표시 단위와 원본 데이터를 분리한다. 이후 한 응답에서 여러 항목을 반환할 수 있다.
-  function readingUnits(entry) {
+  function readingUnits(entry,override) {
     const {request,response}=entry;
     const hit=entry.inputs.map(f=>detect(f.text,keys,f.shortcut)).find(Boolean);
-    const key=hit?.key||'요청';
+    const key=typeof override==='string'?override:hit?.key||'요청';
     const prompt=request.text.replace(token,' ').replace(/\s+/g,' ').trim();
     const short=prompt.startsWith(slashName(key)) ? prompt.slice(slashName(key).length).replace(/^[\s:：]+/,'') : prompt;
     const label=short && short.length<=64 ? short : key.replace(/^\//,'')+' · 요청 #'+request.number;
@@ -5641,14 +5982,16 @@ return {one,list,fromSection};
   }
   function remember(s){
     clearTimeout(s.timer);
-    if(!s.dirty || !s.position || !s.loaded) return;
+    if(!s.dirty || !s.position || !s.loaded || (s.resume?.uid&&!s.readyList)) return;
     s.dirty=false;
     const position={...(s.resume||s.position)};
+    const revision=s.book?.revision;
     openLibrary().then(db=>{
       try{
-        const tx=db.transaction('reading','readwrite');
+        const tx=db.transaction(['rooms','reading'],'readwrite');
         tx.onabort=()=>positionFailure(s);
-        tx.objectStore('reading').put(position,s.id);
+        const req=tx.objectStore('rooms').get(s.id);
+        req.onsuccess=()=>{if(req.result?.revision===revision)tx.objectStore('reading').put(position,s.id)};
       } finally {db.close();}
     }).catch(()=>positionFailure(s));
   }
@@ -5662,7 +6005,7 @@ return {one,list,fromSection};
     if(v5Visible() || !reader.open || !item || !page.clientHeight) return;
     const fraction=ratio();
     btn('rFill').style.width=(100*fraction)+'%';
-    s.position={id:item.id,sourceId:item.sourceId,uid:item.uid,fraction};
+    s.position={id:item.id,sourceId:item.sourceId,uid:item.uid,fraction,anchor:anchorAt(item)};
     s.dirty=true;
     clearTimeout(s.timer);
     s.timer=setTimeout(()=>remember(s),400);
@@ -5830,14 +6173,17 @@ return {one,list,fromSection};
       try{
         while(cursor<state.units.length){
           const item=state.units[cursor++];
-          const split=DiarySplit.inspect(item,DiaryV5Bridge.observe(item));
-          state.cards.push(...BookList.prepare(item,split));
+          const cached=restored(item,s.catalog?.groups[responseKey(item.source)]);
+          const split=cached?.split||DiarySplit.inspect(item,DiaryV5Bridge.observe(item));
+          const cards=cached?.cards||BookList.prepare(item,split);
+          if(!cached)for(const c of cards)c.uid=s.catalog?.groups[responseKey(item.source)]?.rows.find(r=>r.legacy===c.uid)?.uid;
+          state.cards.push(...cards);
           state.entries.push(...AuthorAdapter.units(item,split,localKeys));
           if(Date.now()-start>12&&cursor<state.units.length){setTimeout(step,12);return}
         }
         state.inputById=new Map(state.entries.map(e=>[e.id,e]));
         state.ctx=AuthorAdapter.context(history,localKeys);
-        state.scope=state.ctx.mixed?'계정 정보 혼재 · 대화 근거 제외':history?'현재 방 대화 반영':'저장된 일기와 요청 기준 · 갱신하면 대화 반영';
+        state.scope=state.ctx.mixed?'계정 정보 혼재 · 대화 근거 제외':history?.d?.partial?'최근 조회 구간 대화 반영':history?'현재 방 대화 반영':'저장된 일기와 요청 기준 · 갱신하면 대화 반영';
         analyzeAuthors(s);
       }catch{state.failed=true;repaintAuthors();btn("listLabel").textContent="분리 보류 · 응답별 표시"}
     }
@@ -6446,24 +6792,11 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     ].filter(Boolean).join(' / ');
     if(reset){
       btn('listTitle').value=session.titles?.[item.uid]||'';
+      btn('listSave').disabled=btn('listReset').disabled=!item.uid||!!session.stale;
       btn('listNotice').textContent=session.titleError?'저장된 제목을 읽지 못했습니다.':'';
     }
   }
-  function saveTitle(value){
-    const s=session,item=s.units?.[s.index];
-    if(!item?.uid||room()!==s.id)return;
-    try{
-      const map=titlesFor(s);
-      if(value)map[item.uid]=value;else delete map[item.uid];
-      GM_setValue(titleKey(s),JSON.stringify(map));
-      s.titles=titlesFor(s);
-      if((s.titles[item.uid]||'')!==value)throw Error();
-      s.titleError=false;
-      commitList(s);
-      btn('listTitle').value=value;
-      btn('listNotice').textContent=value?'제목 저장됨':'기본 제목 적용됨';
-    }catch{btn('listNotice').textContent='제목 저장 실패 · 저장소를 확인하세요.'}
-  }
+
   btn('listSave').onclick=()=>saveTitle(btn('listTitle').value.trim());
   btn('listReset').onclick=()=>saveTitle('');
   btn('listTitle').onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'&&!e.isComposing)btn('listSave').click()};
@@ -6477,9 +6810,9 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
   function commitList(s){
     if(s!==session||!s.authors?.cards||s.authors.units!==s.responses||!s.responses.length)return;
     if(!s.titles)try{s.titles=titlesFor(s)}catch{s.titles={};s.titleError=true}
-    BookList.assign(s.authors.cards,s.authors.byId,s.titles);
+    BookList.assign(s.authors.cards,s.authors.byId,s.titles,s.edits);
     const names=new Map();
-    for(const c of s.authors.cards)if(c.list)names.set(c.list.authorName,1+(names.get(c.list.authorName)||0));
+    for(const c of s.authors.cards)if(c.list&&!s.edits?.[c.uid]?.excluded)names.set(c.list.authorName,1+(names.get(c.list.authorName)||0));
     const select=btn('listAuthor');
     select.replaceChildren();
     line(select,'option','전체 인물').value='';
@@ -6496,12 +6829,13 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     const first=!s.readyList;
     s.readyList=true;
     btn('listAuthor').hidden=!!s.byResponse;
-    s.units=s.byResponse?s.responses:s.authors.cards.filter(c=>!s.filter||c.list?.authorName===s.filter);
+    s.units=s.byResponse?s.responses:s.authors.cards.filter(c=>!s.edits?.[c.uid]?.excluded&&(!s.filter||c.list?.authorName===s.filter));
     const target=(first&&position?.uid&&s.units.find(c=>c.uid===position.uid))||
       (!s.byResponse&&s.returnPiece&&s.units.find(c=>c.uid===s.returnPiece&&c.id===prev?.id))||
       s.units.find(c=>c===prev)||s.units.find(c=>c.id===prev?.id)||s.units[0];
     if(!s.byResponse)s.returnPiece=null;
     drawRows(s);
+    if(!target)return;
     const i=s.units.indexOf(target);
     if(prev===target&&!manual){
       entries.children[i].setAttribute('aria-current','true');
@@ -6513,6 +6847,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     }
     const old=btn('rModes').querySelector('[aria-pressed=true]')?.textContent;
     pick(i,first&&position?.uid===target.uid&&position?.id===target.id?position.fraction:0);
+    if(first&&position?.seek&&position.uid===target.uid)seekParagraph(target,position.anchor);
     if(first&&v5Visible()&&v5Slot?.item===target)v5Slot.render(DiaryV5Bridge.observe(target));
     if(first&&old&&old!=='일기 본문'&&!v5Visible())
       Array.from(btn('rModes').children).find(b=>b.textContent===old)?.click();
@@ -6616,7 +6951,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     const notice=s.error || s.readError || (!s.settingsOK?'설정 저장소를 확인해 주세요.':
       busy?'수집 중 · '+run.d.uniqueRows+'개 조회':s.writing?'저장 중…':
       run && !run.d.complete?'미완료 · '+run.d.status:
-      s.notice?.includes('보류')?s.notice:'');
+      s.notice||'');
     btn('rNotice').textContent=notice;
     btn('rNotice').hidden=!notice;
     btn('rEmptyTitle').textContent=s.loading?'일기장을 여는 중입니다':busy?'대화를 확인하고 있습니다':
@@ -6750,7 +7085,8 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
       return btn('start').click();
     }
     if(!keys.length)return manage(true);
-    btn('start').click();
+    s.recent=true;
+    try{btn('start').click()}finally{s.recent=false}
   }
   btn('firstStop').onclick=()=>session.startup?.scan?.ac.abort();
   function collected(current){
@@ -6829,12 +7165,14 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
   function savedStatus() {
     const s=session,b=s.book;
     btn('library').textContent='저장 일기 '+s.visible.length;
-    btn('start').textContent=b?'갱신':run?'다시 수집':'수집 시작';
+    btn('start').textContent=b?'전체 갱신':run?'다시 수집':'수집 시작';
     btn('start').disabled=!!run?.busy || s.loading || !!s.writing;
     const lines=[];
+    showIssues(s);
     if(b) {
+      if(b.partial)lines.push('최근 갱신 · 마지막 전체 확인 '+new Date(b.fullAt).toLocaleString('ko-KR'));
       lines.push('마지막 정상 수집 완료 · '+new Date(b.completedAt).toLocaleString('ko-KR'));
-      lines.push('일기 '+s.visible.length+' · 설정 제외 '+s.excluded+' · 요청 삭제 '+s.deleted+' · 미연결 '+s.unlinked);
+      lines.push('일기 '+s.visible.length+' · 설정 제외 '+s.excluded+' · 요청 삭제·경로 이탈 등 미확인 '+s.deleted+' · 미연결 '+s.unlinked);
     } else if(!s.error) lines.push(s.loading?'저장 기록 확인 중…':'아직 정상 저장한 기록이 없습니다.');
     if(!s.settingsOK && active) lines.push('단축어 설정 오류 · 저장 보류');
     if(s.error) lines.push(s.error);
@@ -6855,13 +7193,43 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
   }
   function loadRoom(s) {
     s.loading=true;
-    s.ready=library(s.id).then(({book,picks,position})=>{
+    s.ready=library(s.id).then(async({book,picks,position,catalog,edits})=>{
       if(position) s.position=position;
       if(!Array.isArray(picks) || book?.entries.some(e=>!Array.isArray(e.inputs) || !e.request?.id))
         throw new Error('schema');
       s.book=book;
       s.picks=picks;
-      if(session!==s) return;
+      if(session!==s)return;
+      installIndex(s,{catalog,edits,position});
+      if(book&&catalog?.format===INDEX_FORMAT){
+        try{
+          const legacy=titlesFor(s),missing={};
+          for(const group of Object.values(catalog.groups))for(const r of group.rows){
+            if(legacy[r.legacy]&&!edits[r.uid])missing[r.uid]={title:legacy[r.legacy]};
+          }
+          if(Object.keys(missing).length){
+            const result=await library(s.id,stored=>{
+              verifyRevision(s,stored);
+              return {edits:{...edits,...missing,version:(edits.version||0)+1}};
+            });
+            installIndex(s,result);
+          }
+        }catch(err){s.error='이전 제목 확인 실패 · '+storageError(err)}
+      }else if(book){
+        try{
+          const updated=await indexBook(s,book,keys.slice(),position);
+          const result=await library(s.id,stored=>{
+            verifyRevision(s,stored);
+            return {catalog:updated.catalog,edits:updated.edits,position:updated.position};
+          });
+          installIndex(s,result);
+        }catch(err){
+          s.error='개별 일기 저장 실패 · 기존 자료 유지 · '+storageError(err);
+          s.stale=true;
+        }
+      }
+      if(session!==s)return;
+
       filterSaved(s);
       s.loaded=true;
       if(book && !run) {view='library';showRows(0);}
@@ -6879,13 +7247,18 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
   function persist() {
     const s=session,current=run;
     if(!current || current.busy || !current.d.complete || !s.loaded || s.stale) return;
-    if(!eligible(current) || !s.settingsOK) {
+    if(current.d.partial&&current.baseline?.revision!==s.book?.revision&&current!==s.authorRun)return;
+    if(!eligible(current) || !s.settingsOK || (!current.rows.length&&s.book?.count)) {
       current.d.storage='withheld';
       s.notice='자동 저장 보류 · '+(current.d.cursorPresent?'종료 위치 불일치':
         !current.d.uniqueRows?'화면과 달리 빈 응답':'기록과 설정 경고를 확인하세요');
       savedStatus();
       return;
     }
+    if(current.d.partial&&s.book?.commands!==JSON.stringify(keys)){
+      s.notice='설정 변경 · 전체 갱신으로 과거 기록을 확인하세요.';savedStatus();return;
+    }
+    const commands=keys.slice();
     const snap=buildBook(current);
     const choices=[...(current.choices||[])].map(([q,a])=>[q.id,a?.id||null]);
     s.writing++;
@@ -6895,17 +7268,25 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     s.queue=s.queue.then(async()=>{
       if(s.stale) return;
       try {
-        const result=await library(s.id,({book,picks})=>{
-          if(book?.revision!==s.book?.revision) throw Error('stale');
-          const merged=new Map(picks);
-          for(const [q,a] of choices) {if(a) merged.set(q,a);else merged.delete(q);}
-          return {book:mergeBook(book,snap,current.seen,merged),picks:[...merged]};
+        if(session!==s||s.id!==room())return;
+        const merged=new Map(s.picks);
+        for(const [q,a] of choices){if(a)merged.set(q,a);else merged.delete(q)}
+        const next=reconcileBook(s.book,snap,current,merged);
+        next.commands=JSON.stringify(commands);
+        const indexed=await indexBook(s,next,commands,s.resume||s.position);
+        const result=await library(s.id,stored=>{
+          verifyRevision(s,stored);
+          return {book:next,picks:[...merged],catalog:indexed.catalog,edits:indexed.edits,position:indexed.position};
         });
         s.book=result.book;
+        installIndex(s,result);
         s.authorRun=current;
         s.picks=result.picks;
-        const d=s.book.delta;
-        s.notice='저장 완료 · 추가 '+d.added+' · 변경 '+d.updated+' · 유지 '+d.unchanged;
+        const d=s.book.delta,stats=indexed.stats;
+        s.notice=(current.d.partial?'최근 갱신':'전체 확인')+' 저장 완료 · 새 일기 '+stats.added+'편 · 변경 '+stats.changed+'편 · 전체 '+stats.total+'편'+
+          (indexed.reset?' · 읽던 문단을 찾지 못해 처음으로 이동했습니다.':'')+
+          (s.catalog.issues.length?' · 관리에서 이전 편집 정보 확인':'');
+
         s.error='';
         current.d.storage='saved';
         if(session===s) {
@@ -6972,6 +7353,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     parent.append(card);
   }
   function showRows(start) {
+    btn('all').textContent=run?.d.partial?'최근 대화':'전체 대화';
     const data=items(), n=run?.busy && view!=='library'?0:data.length;
     for(const name of ['library','all','pairs','missing','hints']) btn(name).setAttribute('aria-pressed',String(view===name));
     offset=Math.max(0,Math.min(start,Math.max(0,n-1)));
@@ -6999,7 +7381,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
       const go=line(pair,'button','#'+u.m.number+' 주변 대화 보기');
       go.onclick=()=>{
         view='all';
-        showRows(Math.max(0,u.m.number-2));
+        showRows(Math.max(0,u.m.number-2-(run.offset||0)));
       };
       message(pair,u.m);
       if(view==='hints') {
@@ -7603,6 +7985,7 @@ function extractCast(sources) {
     const draft=session.startup?.scan;
     const reused=!run&&draft&&!draft.ac.signal.aborted&&(draft.busy||draft.d.complete);
     const current = run = reused?draft:newRun(active);
+    if(session.recent&&session.book?.commands===JSON.stringify(keys))current.baseline=session.book;
     if(session.startup&&!reused)session.startup.scan=null;
     btn('firstSetup').hidden=true;
     if(!keepReading && session.book) showRows(0);
@@ -7613,7 +7996,7 @@ function extractCast(sources) {
   btn('copy').onclick = async () => {
     const current = run, origin=session;
     if (!current && !origin.book?.continuation) return;
-    const report = JSON.stringify({...(current?.d??{version:'0.4.15',saved:true,livePath:origin.book.livePath,continuation:origin.book.continuation}),bodyAnalysis:bodyReport(origin)},null,2);
+    const report = JSON.stringify({...(current?.d??{version:'0.4.16',saved:true,livePath:origin.book.livePath,continuation:origin.book.continuation}),bodyAnalysis:bodyReport(origin)},null,2);
     try {
       await navigator.clipboard.writeText(report);
       if (current === run && origin===session) btn('copy').textContent = '복사됨';
