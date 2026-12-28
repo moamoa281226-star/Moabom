@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.5.2
+// @version      0.5.3
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -260,7 +260,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.5.2', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.5.3', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -5217,7 +5217,31 @@ return {one,list,fromSection};
         ![from,to].includes(norm(f.single)))return 'hold';
       return 'apply';
     }
-    function resolve(f,uid,edits){
+    // Room edits own the directory. Never change the automatic author or the
+    // original per-piece override when grouping display identities.
+    function directory(edits={}){
+      const groups=edits.directory?.groups||[],index=new Map();
+      for(const g of groups)for(const name of g.names)index.set(norm(name),g);
+      return index;
+    }
+    function resolve(f,uid,edits,index=directory(edits)){
+      const base=ruleResult(f,uid,edits);
+      if(!index.size||base.source==='personal'||base.source==='hold')return base;
+      const name=base.names.length===1?base.names[0]:'';
+      const chosen=index.get(norm(name));
+      // A user alias precedes a same-condition rule, but an unrelated
+      // credit or an ambiguous identity must not be silently overwritten.
+      const original=base.source==='same'?index.get(norm(f.single)):null;
+      const g=original||chosen;
+      if(!g||f.blocked||!name||g.names.length===1&&g.label===name)return base;
+      if(base.source==='auto'&&f.writes.some(v=>index.get(norm(v.name))!==g&&index.get(norm(v.raw))!==g))return base;
+      if(base.state!=='suggested'&&(!f.condition||g.label===name))return base;
+      return {...base,state:'suggested',names:[g.label],group:g.label,person:g.id,
+        source:'directory',prior:base.source,reason:'directory'};
+    }
+
+
+    function ruleResult(f,uid,edits){
       const manual=edits[uid]?.author;
       const use=(name,source,rule)=>({state:'suggested',names:[name],group:name,reason:source,source,rule:rule?.id,person:rule?.person});
       if(manual)return {...use(manual,'personal'),person:edits[uid].person};
@@ -5254,15 +5278,16 @@ return {one,list,fromSection};
       return r;
     }
     function assign(cards,byId,titles,edits={}){
+      const index=directory(edits);
       const pieces=cards.filter(c=>c.piece&&!edits[c.uid]?.excluded);
       const data=DiaryList.list(pieces.map(c=>{
         c.writer=facts(byId?.get(AuthorAdapter.diaryId(c.piece)));
-        c.classification=resolve(c.writer,c.uid,edits);
+        c.classification=resolve(c.writer,c.uid,edits,index);
         return {authorName:c.classification.group,meta:c.meta,customTitle:titles[c.uid]};
       }));
       pieces.forEach((c,i)=>{c.list={...data[i],classification:c.classification}});
     }
-    return {prepare,assign,resolve,makeRule,norm,inScope,facts};
+    return {prepare,assign,resolve,makeRule,norm,inScope,facts,directory};
 
 
   })();
@@ -5617,7 +5642,7 @@ return {one,list,fromSection};
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.5.2',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.5.3',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -6301,7 +6326,7 @@ return {one,list,fromSection};
     joint:'한 편 안에 여러 작성자가 함께 표시되어 있습니다.',
     direct:'개별 일기의 표기에서 작성자 후보를 찾았습니다.'
   };
-  const writerSource={personal:'직접 지정',auto:'자동 판별',same:'같은 조건',alias:'별명 연결',hold:'적용 보류'};
+  const writerSource={directory:'인물 관리',personal:'직접 지정',auto:'자동 판별',same:'같은 조건',alias:'별명 연결',hold:'적용 보류'};
   function authorDecision(state,e){
     return state?.byId?.get(AuthorAdapter.diaryId(e));
   }
@@ -7557,7 +7582,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
       s.notice='설정 변경 · 전체 갱신으로 과거 기록을 확인하세요.';savedStatus();return;
     }
     const commands=keys.slice();
-    const snap=buildBook(current);
+    const snap=buildBook(current);s.savingBook=true;
     snap.lastQuery=querySummary(current);
     const choices=[...(current.choices||[])].map(([q,a])=>[q.id,a?.id||null]);
     s.writing++;
@@ -7598,7 +7623,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
         s.error='저장 실패 · 기존 저장본 유지 · '+storageError(e);
         current.d.storage='failed';
       } finally {
-        s.writing--;
+        s.writing--;s.savingBook=false;
         if(s===session) savedStatus();
       }
     });
@@ -8475,8 +8500,9 @@ function extractCast(sources) {
       before:new Map((analysis.beforeIdentity||[]).map(d=>[d.id,d])),
       requestChanges:new Map(book.changes?.requests||[]),added:new Set(book.changes?.added),changed:new Set(book.changes?.changed)};
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
+      people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.5.2',index:INDEX_FORMAT,structure:'5.0-extract.1',identity:'0.1.1'},
+      rules:{build:'0.5.3',index:INDEX_FORMAT,structure:'5.0-extract.1',identity:'0.1.1'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':'savedOnly',
         structure:'V5 cache or on demand',identity:analysis.identityStatus,castCount:analysis.castCount,sourceCount:analysis.sourceCount,
@@ -8616,7 +8642,7 @@ function render(model){
   const records=rows.map(r=>[r.author||'미분류',r.date||'',r.title||r.baseTitle,r.body||'',!!r.star,esc(r.status||'')]);
   const style={...defaults,...model.style};
   const authorCounts=new Map();
-  for(const [name] of records)authorCounts.set(name,1+(authorCounts.get(name)||0));
+  for(const row of rows)if(!row.deletedAuthor){const name=row.filterName||row.author||'미분류';authorCounts.set(name,1+(authorCounts.get(name)||0))}
   const title=i=>records[i][2], base=i=>rows[i].baseTitle||title(i);
   const visible=new Set(model.visible??rows.map(r=>r.uid));
   const hits=()=>rows.flatMap((r,i)=>visible.has(r.uid)?[i]:[]);
@@ -8680,6 +8706,7 @@ app.querySelectorAll('.page').forEach(x=>x.style.setProperty('--pad',p.getProper
 function menus(section,on){
   const a=section.querySelector('article');
   const end=a.scrollTop+a.clientHeight>=a.scrollHeight-4;
+  on=on||end;
   section.classList.toggle('quiet',!on);
   section.classList.toggle('bottom',end);
   section.querySelector('.top').inert=!on;
@@ -8692,10 +8719,10 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
   const shelf=(()=>{
     const ui=MoabomUI02,{esc,btn:B}=ui,host=btn('shelf'),shadow=host.attachShadow({mode:'closed'});
     const css=document.createElement('style'),app=document.createElement('div');
-    css.textContent="/* Dedicated user-view ShadowRoot only */\n\n*{box-sizing:border-box}\n:host{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:0;height:100%;color:#24263c;font:15px/1.55 \"Pretendard\",\"Malgun Gothic\",sans-serif;--l:#efedff;--line:#eaeaf3}\nbutton,input,select{font:inherit;color:inherit}\nbutton,select{cursor:pointer}\nbutton{border:none;background:none;border-radius:10px;min-height:42px;min-width:42px;display:inline-flex;justify-content:center;align-items:center;gap:6px;padding:0 10px;flex-shrink:0;font-weight:600}\nbutton:hover:not(:disabled){background:#8673db16;color:var(--v)}\nbutton:disabled{opacity:.32;cursor:default}\nbutton:focus-visible,select:focus-visible{outline:2px solid #987cf4}\nsvg{width:21px;height:21px;flex:none;vertical-align:middle}\nsmall,.muted{font-size:13px;font-weight:400;color:var(--m)}\n.row,header,footer,nav{display:flex;align-items:center;gap:8px}\n.grow{flex:1;min-width:0}\n\n#app{background:white;width:min(1190px,100%);flex:1;min-height:0;max-height:950px;border-radius:23px;box-shadow:0 22px 70px #31365721;position:relative;overflow:hidden;display:flex;flex-direction:column;container-type:inline-size}\n\nheader{height:64px;flex:none;padding:0 19px 0 24px;border-bottom:1px solid var(--line)}\nheader strong{font-size:20px;letter-spacing:-1px}\nheader small{font-size:11px}\nheader span{margin-left:14px;color:#60657a;font-size:14px}\n.brand{width:32px;height:32px}\nmain,aside,section{display:flex;min-height:0;min-width:0;flex:1}\naside,section{flex-direction:column}\naside{background:#fbfbff;flex:0 0 332px;border-right:1px solid var(--line)}\n.tools{padding:20px 20px 12px}\nh2,h3,p{margin:0}\nh2{font-size:21px;letter-spacing:-.7px}\n.tools select,select{max-width:64%;padding:7px 10px;border-radius:10px;border:1px solid #dedfec;background:white;font-size:14px}\n.tools button{padding:0 7px}\n.tools .row+.row{margin-top:9px}\n.active,.star,.accent{color:var(--v)}\n.active{background:var(--l)}\n.star svg{fill:currentColor}\n.field{background:white;padding:0 12px;border:1px solid #dedfec;border-radius:12px;margin:9px 0}\n.field:focus-within{border-color:var(--v)}\ninput[type=search]{border:0;outline:none;width:100%;background:none;height:43px;font-size:16px}\n.scroll,article{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c4c4df88 transparent}\n.items{padding:0 10px 15px}\n.entry{display:flex;align-items:flex-start;border-radius:14px;margin:3px 0;padding:4px 3px 4px 0}\n.entry:hover{background:#f3f3fa}\n.chosen,.chosen:hover{background:linear-gradient(110deg,#ece9ff,#e7f0ff)}\n.entry>button:first-child{display:block;text-align:left;flex:1;min-width:0;padding:10px 0 10px 14px}\n.entry b,.excerpt,.meta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.meta{font-size:12px;color:#686e84;font-weight:400}\n.excerpt{font-size:13px;color:#62667b;margin-top:4px;font-weight:400}\n.entry b{margin:4px 0;font-size:15px;letter-spacing:-.4px}\n.entry svg{width:18px}\n.entry button+button:not(.star){color:#878ba0}\n.chosen b{color:#5141a2}\n.tag{color:var(--v);font-weight:600;margin-right:6px}\n\nnav,footer{height:64px;flex:none;background:white;justify-content:space-around;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}\nnav button{flex:1;flex-direction:column;font-size:12px;gap:2px;color:var(--m);height:100%}\nnav button.accent{font-weight:700}\nsection{position:relative;background:var(--paper,white);color:var(--ink,#28283c)}\narticle{padding:60px 0 80px;overflow-wrap:anywhere;outline-offset:-3px;position:relative}\n.top,footer{position:absolute;left:0;right:0;padding-inline:16px;z-index:2;transition:opacity .18s,transform .2s;background:var(--paper,white);color:inherit}\n.top{top:0;height:56px;justify-content:space-between;font-size:14px}\n.top span{font-size:13px;font-variant-numeric:tabular-nums;position:absolute;left:50%;transform:translateX(-50%)}\nfooter{bottom:0;justify-content:space-between;font-size:14px;border-color:#9993bc30}\nfooter button:nth-child(2){font: bold 21px Georgia}\n.quiet :is(footer,.top){opacity:0;pointer-events:none;transform:translateY(100%)}\n.quiet .top{transform:translateY(-100%)}\n.solo header{display:none}\n.solo aside{display:none}\n.solo .top{padding-right:10px}\n\n.page{max-width:calc(600px + var(--pad)*2);padding:0 var(--pad);margin:auto}\n.hero{position:relative;padding:35px 0 30px;margin-bottom:25px;isolation:isolate}\n.sky{position:absolute;width:60%;height:100%;right:0;top:0;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 70%);opacity:.85}\n.hero h1{font:700 clamp(24px,3cqw,32px)/1.4 \"Batang\",serif;letter-spacing:-1px;margin:9px 0 12px;max-width:85%;word-break:keep-all}\n.hero button{padding:0;vertical-align:middle}\n.hero small{color:inherit;opacity:.73}\n.kicker{font:bold 11px Georgia;letter-spacing:2.5px;color:#8576cc}\n.prose{font-size:var(--size);line-height:var(--lh);font-family:var(--font);letter-spacing:-.015em;word-break:keep-all}\n.prose p{margin-bottom:var(--gap)}\n.end{margin:35px 0;width:100%;background:var(--l);color:#594aa4;min-height:55px;white-space:normal}\n.end span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}\nmark{background:#ffe499;color:#392e36;border-radius:3px}\n.empty{text-align:center;padding:50px 12px;color:#676b84}\n.empty button{margin-top:10px}\n\n.settings{width:min(660px,100%);margin:auto;padding:25px 24px}\n.settings h2{margin:0 0 20px}\n.option{width:100%;text-align:left;justify-content:start;gap:16px;padding:14px 10px}\n.option small{display:block;margin-top:3px}\n.option svg:first-child{color:var(--v)}\n.settings nav{max-width:560px}\n.veil{position:absolute;inset:0;background:#18133133;z-index:5;display:flex;align-items:end;justify-content:center}\n.panel{background:white;color:#26253a;width:min(100%,520px);max-height:62%;overflow:auto;border-radius:22px 22px 0 0;padding:14px 24px 24px;box-shadow:0 -6px 30px #27265014;animation:up .2s ease-out}\n@keyframes up{from{transform:translateY(30px);opacity:1}\n}\nlabel.row{margin:13px 0;min-height:36px;font-size:14px}\ninput[type=range]{accent-color:var(--v);min-width:0;margin:0 12px}\noutput{min-width:46px;text-align:right}\n#toast{position:absolute;bottom:78px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#302c48;color:white;border-radius:12px;z-index:8;font-size:13px;width:max-content;max-width:93%;pointer-events:none}\n#toast:empty{display:none}\n.primary{background:var(--v);color:white;padding:0 22px}\n\n@container(max-width:820px){aside{flex:1;border:0}\n.tools{padding:10px 17px}\n.page{--pad:20px}\n.top,footer{padding-inline:6px}\n.hero{padding:22px 0 18px;margin-bottom:17px}\n.sky{width:58%;opacity:.62}\nheader{padding:0 10px 0 16px;height:54px}\nheader span{font-size:12px;margin-left:5px}\n.settings{padding:16px}\n.entry{margin:0}\n.panel{padding:10px 17px 18px}\n.top button{font-size:13px}\n.top{gap:0}\n.hero h1{max-width:100%}\n.top span{font-size:12px}\n}\n\n@media(max-width:650px){:host{padding:0}\n#app{border-radius:0;max-height:none}\nnav,footer{height:calc(58px + env(safe-area-inset-bottom))}\n}\n\n@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}\n}\n\n.night .sky{opacity:.17}\n.night section .star,.night section .kicker{color:#cfc3ff}\n.night section button:hover{color:#cfc3ff}\n.hero h1{overflow-wrap:anywhere}\n.sky{border-radius:15px}\n.entry .meta{font-size:12px}\n@container(max-width:420px){.sky{opacity:.34}\n.hero h1{font-size:23px}\n.top span{left:51%}\n.top button{padding:0 5px}\n.tools select{max-width:52%}\n}\n\n:host{--v:#6048bc;--m:#636980}\n\n.tools{padding:14px 18px 10px}\n.tools .row+.row{margin-top:7px}\n\n.tools h2 small{font-weight:600;color:var(--v);margin-left:4px}\nnav .accent{background:#f4f2ff;border-radius:14px}\nnav{padding:5px 9px calc(5px + env(safe-area-inset-bottom));gap:4px}\n\n.entry .meta{color:#64677e}\n.entry .tag{color:#6045b1}\n.entry b{font-size:15px}\n.entry{margin:1px 0}\n.entry>button:first-child{padding-block:9px}\n\nsection{overflow:hidden}\n.top .row{gap:0}\n.top button,footer button,.panel button,.entry button{min-height:44px;min-width:44px}\n\narticle{overflow-anchor:none;scroll-padding-block:65px 78px}\n\n.hero h1{font-family:Batang,\"바탕\",serif;max-width:96%;font-size:clamp(23px,2.5cqw,30px)}\n\n.sky{mask-image:linear-gradient(90deg,transparent,#000 85%);width:54%;opacity:.68}\n\n.top>span{white-space:nowrap}\n.quiet.bottom footer{opacity:1;transform:none;pointer-events:auto}\n\nfooter button:nth-child(2){font:700 21px sans-serif;gap:1px;align-items:baseline;padding-top:10px}\nfooter button:nth-child(2) i{font:600 14px sans-serif}\nfooter button:last-child svg{order:2}\n\n.panel{overscroll-behavior:contain;padding:0 18px 16px;max-height:78%;overflow-wrap:anywhere}\n\n.panel>.row:first-child{position:sticky;top:0;background:white;z-index:1;padding:9px 0}\n\n.panel .option{padding:10px;gap:11px}\n.panel .option svg{width:18px}\n\n.veil{background:#22213c30}\n.veil.prefs{background:#22213c0b}\n.prefs .panel{max-height:59%}\n\n.control{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:6px 0;font-size:14px;font-weight:600}\n\n.control>div{display:flex;gap:5px;align-items:center}\n.control button{min-width:44px;padding:0 9px;background:#f4f5fa;border-radius:11px}\n.control button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--v);color:var(--v)}\n\n.step{width:150px;justify-content:space-between}\n.step button{font:22px sans-serif}\n.step output{min-width:36px;text-align:center;font-variant-numeric:tabular-nums}\n.panel .step button:disabled{opacity:.45}\n\n.control button.swatch{box-shadow:inset 0 0 0 1px #20214222;font-size:17px}\n.swatch[aria-pressed=true]{outline:2px solid var(--v);outline-offset:-2px}\n\n.control .fonts button{min-width:72px}\n.danger{color:#ac3d57}\n.panel p{margin:8px 0 14px}\n.panel input,.panel select,.panel textarea,.setup input{width:100%;max-width:100%;font:16px/1.6 inherit;font-size:16px;padding:10px;border:1px solid #d4d4e4;border-radius:10px;margin:5px 0 10px}\n\n.panel textarea{height:28vh}\n.paper{white-space:pre-wrap;line-height:1.85;font-size:16px}\n.act{display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap}\n.settings .sampletext{margin-bottom:18px;overflow-wrap:anywhere}\n\n.notes{padding:12px;background:var(--l);color:#5542a6;border-radius:14px;font-size:14px;margin:8px 0}\n.setup{margin:auto;width:min(100%,480px);padding:20px;overflow:auto;max-height:100%}\n.setup h2{margin-bottom:10px}\n.setup label{display:flex;align-items:center;gap:10px;padding-block:10px}\n.setup input[type=checkbox]{width:19px;margin:0;height:19px;accent-color:var(--v)}\n.setup .primary{width:100%}\n.setup .field input{border:0;width:100%;min-width:0;margin:0;padding-inline:0}\n.setup .field{padding-right:2px}\n.setup button:disabled{color:#fff}\n\n.settings .option{overflow-wrap:anywhere}\n.panel .primary:hover,.primary:hover:not(:disabled){background:#4e389f;color:white}\n.night mark{background:#ffdf80;color:#211b2b}\n\n@container(min-width:821px){.veil.prefs{align-items:stretch;justify-content:flex-start;top:64px}\n.prefs .panel{width:332px;max-height:100%;border-radius:0;border-right:1px solid var(--line);box-shadow:4px 0 25px #2626420e}\n.solo .veil.prefs{top:0}\n.solo:has(.prefs) main{margin-left:332px}\n.veil:not(.prefs){align-items:center}\n.veil:not(.prefs) .panel{border-radius:20px;max-width:430px}\n.hero{padding:27px 0 24px;margin-bottom:20px}\n}\n\n@container(max-width:820px){.page{--pad:20px}\n.top>span{left:45%}\n.top{padding:0 6px}\n.top button{min-width:40px;padding:0 4px}\n.panel{padding-bottom:calc(14px + env(safe-area-inset-bottom))}\n.control{margin-block:4px}\nheader span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.hero{padding:16px 0 14px}\n.hero h1{margin:8px 0}\n.tools{padding:8px 14px}\n.settings{padding:15px}\n.field{margin:5px 0}\n.entry>button:first-child{padding-block:7px}\n.panel{padding-inline:15px}\n}\n\n@container(max-width:360px){.top>span{font-size:11px;left:42%}\n.top button{min-width:36px;gap:1px}\n.top button:first-child{font-size:12px}\n.top .row{gap:0}\n.top svg{width:18px}\n.control{font-size:13px}\n.settings{padding:11px}\n.panel{padding-inline:11px}\n.control>div{gap:4px}\n.top{padding-inline:3px}\nfooter button{padding:0 6px;gap:3px}\n}\n\n@media(max-width:650px){}\n\n.prose p,.hero h1,.hero small{overflow-wrap:anywhere;word-break:normal}\n.prose p{word-break:keep-all}\n.settings h2.row{margin-bottom:12px}\n.notes{line-height:1.5}\n.panel:focus{outline:none}\n.settings .sampletext{word-break:normal}\n.panel input{font-family:inherit}\n.top button[data-a=more]{letter-spacing:0}\nfooter{height:calc(64px + env(safe-area-inset-bottom))}\narticle{padding-bottom:calc(82px + env(safe-area-inset-bottom))}\n\n[hidden]{display:none!important}\n:host{width:100%;min-width:0;letter-spacing:normal;text-align:left;white-space:normal}\ninput,textarea,select{min-width:0;max-width:100%;font:inherit;color:inherit}\nheader span,.meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}\nheader strong{white-space:nowrap}\n.prose p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}\n.prose{padding-bottom:2em}\n.tools{flex:none}\n.settings,.panel,.notice,.empty{overflow-wrap:anywhere}\n.settings textarea,.panel textarea,.setup textarea{width:100%;min-height:84px;margin:8px 0 14px;border:1px solid #d7d5e7;border-radius:12px;padding:10px;font-size:16px;resize:vertical}\n.settings label,.intro label{display:block;margin-top:12px;font-weight:600}\n.settings h3{margin:16px 0 6px}\n.settings p,.panel p,.notice{line-height:1.65;white-space:pre-wrap}\n.settings p{margin:12px 0;color:#595d76}\n.settings .sample{background:var(--paper);color:var(--ink);font:var(--size)/var(--lh) var(--font);padding:14px min(10%,var(--pad));border-radius:12px;border:1px solid var(--line);margin:14px 0}\n.sample p{margin:0 0 var(--gap);color:inherit}\n.settings .option{border-bottom:1px solid var(--line);min-height:56px}\n.option:not(:disabled):after{content:'›';margin-left:auto;color:var(--m);font-size:18px}\n.wrap{display:flex;align-items:center;gap:7px;flex-wrap:wrap}\n.notice{padding:8px 16px;background:#f3f1ff;color:#514496;font-size:13px;max-height:24%;overflow:auto;flex:none}\n.notice button{min-height:32px}\n.intro{max-width:530px;margin:4vh auto 0;padding:10px 22px 40px}\n.intro h2{font-size:25px;margin:12px 0}\n.intro p{margin:8px 0 16px;color:#62657b}\n.intro .choice{display:inline-flex;align-items:center;gap:6px;background:#f3f1ff;border-radius:12px;padding:10px;color:#5646a9;margin:5px 5px 5px 0;overflow-wrap:anywhere;max-width:100%}\n.choice input{width:18px;height:18px;accent-color:var(--v);flex:none}\n.intro details{margin:10px 0}\nsummary{cursor:pointer}\n.intro .primary{width:100%;margin:12px 0}\n.hint{font-size:13px;color:var(--m);margin:10px 0}\n.panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.75;user-select:text}\narticle:focus:not(:focus-visible){outline:none}\n#app header button{flex-shrink:0}\n@container(max-width:380px){header{gap:4px;padding:0 6px}header span{margin-left:2px}.tools h2{font-size:18px}.tools h2 small{margin-left:0}}\nnav{padding-bottom:env(safe-area-inset-bottom);flex:none}\nnav button{min-width:0}\n#toast{overflow-wrap:anywhere;text-align:center}\n.entryTitle{display:flex;align-items:center;gap:6px;margin:4px 0;min-width:0}\n.entry .entryTitle b{min-width:0;margin:0;font-size:16px;font-weight:700}\n.entry .tag{margin:0;flex:none;white-space:nowrap;font-size:12px;line-height:20px;font-weight:700;background:#e9e5ff;color:#5237a8;padding:0 7px;border-radius:7px}\n.chosen .tag{background:#fff}\n.entry .excerpt{font-size:14px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-height:3em}\n.bookmark{width:44px;height:44px;min-width:44px;padding:0}\n.control button[aria-disabled=true]{opacity:.45;cursor:default}\n.step output{font-variant-numeric:tabular-nums;white-space:nowrap}\n.control .swatch{width:44px;height:44px;line-height:1}\n.settings .sample{height:140px;overflow:auto;contain:layout;overflow-anchor:none}\n.prefs .panel,.settings{overflow-anchor:none}\n#app.solo:has(.prefs) .top{z-index:6;pointer-events:none}\n#app.solo:has(.prefs) .top [data-a=close]{pointer-events:auto}\n@container(max-width:420px){.top .row{gap:0}.top button{padding:0 4px}.top span{left:43%}.top button:first-child{font-size:12px}.top svg{width:17px}.top{padding-inline:2px}.tools select{max-width:55%}}\n@media(max-height:480px){.tools{padding-block:2px}.tools .field{margin:1px}.tools button,.tools input[type=search]{min-height:34px;height:34px}header{height:40px}aside{overflow:auto}.items{min-height:90px}.prefs .panel{max-height:85%}}\n\n"+ ".intro textarea{display:block;width:100%;border:1px solid #c6c3e1;border-radius:12px;padding:9px;font-size:16px;margin:8px 0}\n.writer select{background:white;font-size:14px}\n.writer input[type=checkbox]{height:19px;padding:0}\n.entry>button:hover:not(:disabled),.entry>button:focus-visible{background:transparent}\n.entry:not(.chosen):is(:hover,:focus-within){background:#f0effa}\n.entry>button:focus-visible{outline:2px solid var(--v);outline-offset:-2px}\n.hero .writerLink{font:inherit;color:inherit;text-decoration:underline;text-underline-offset:4px;padding:4px 0;min-height:32px;overflow-wrap:anywhere}\n.writer{display:grid;gap:12px;overflow-wrap:anywhere}\n.writer strong,.writer small{display:block}\n.writer small{color:#655c81;font-size:13px}\n.writer label,.writer summary,.relation summary{display:block;padding:9px 0;cursor:pointer;font-weight:600}\n.writer summary::before,.relation summary::before{content:\"▸ \";color:#6550b6}\n.writer details[open]>summary::before,.relation[open]>summary::before{content:\"▾ \"}\n.writer input[type=checkbox]{width:18px;margin-right:6px;vertical-align:middle;accent-color:#5946ba}\n#writerName{width:100%;height:44px;margin-top:6px;padding:10px;border:1px solid #bbb6d8;border-radius:10px}\n.writer .question,#writerScope:not(:empty),.relation{background:#f3f2fc;padding:12px;border-radius:14px;margin-bottom:6px}\n.writer .question div,.writerActions{display:flex;gap:8px;padding-top:10px}\n.writerActions{position:sticky;bottom:0;background:white;justify-content:flex-end}\n.writerActions button{flex:1}\n#names button,.relation button{border:1px solid #dedbf2;border-radius:14px;margin:2px;display:inline-flex;gap:6px;background:white;max-width:100%}\n#names .picked{border-color:#6043cb;background:#eeeaff}\n#writerNotice{color:#983a33}\n#writerScope p,.relation p{margin:4px 0;font-size:14px}\n#names{max-height:26vh;overflow:auto}\n\n";app.id='app';shadow.append(css,app);
+    css.textContent="/* Dedicated user-view ShadowRoot only */\n\n*{box-sizing:border-box}\n:host{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:0;height:100%;color:#24263c;font:15px/1.55 \"Pretendard\",\"Malgun Gothic\",sans-serif;--l:#efedff;--line:#eaeaf3}\nbutton,input,select{font:inherit;color:inherit}\nbutton,select{cursor:pointer}\nbutton{border:none;background:none;border-radius:10px;min-height:42px;min-width:42px;display:inline-flex;justify-content:center;align-items:center;gap:6px;padding:0 10px;flex-shrink:0;font-weight:600}\nbutton:hover:not(:disabled){background:#8673db16;color:var(--v)}\nbutton:disabled{opacity:.32;cursor:default}\nbutton:focus-visible,select:focus-visible{outline:2px solid #987cf4}\nsvg{width:21px;height:21px;flex:none;vertical-align:middle}\nsmall,.muted{font-size:13px;font-weight:400;color:var(--m)}\n.row,header,footer,nav{display:flex;align-items:center;gap:8px}\n.grow{flex:1;min-width:0}\n\n#app{background:white;width:min(1190px,100%);flex:1;min-height:0;max-height:950px;border-radius:23px;box-shadow:0 22px 70px #31365721;position:relative;overflow:hidden;display:flex;flex-direction:column;container-type:inline-size}\n\nheader{height:64px;flex:none;padding:0 19px 0 24px;border-bottom:1px solid var(--line)}\nheader strong{font-size:20px;letter-spacing:-1px}\nheader small{font-size:11px}\nheader span{margin-left:14px;color:#60657a;font-size:14px}\n.brand{width:32px;height:32px}\nmain,aside,section{display:flex;min-height:0;min-width:0;flex:1}\naside,section{flex-direction:column}\naside{background:#fbfbff;flex:0 0 332px;border-right:1px solid var(--line)}\n.tools{padding:20px 20px 12px}\nh2,h3,p{margin:0}\nh2{font-size:21px;letter-spacing:-.7px}\n.tools select,select{max-width:64%;padding:7px 10px;border-radius:10px;border:1px solid #dedfec;background:white;font-size:14px}\n.tools button{padding:0 7px}\n.tools .row+.row{margin-top:9px}\n.active,.star,.accent{color:var(--v)}\n.active{background:var(--l)}\n.star svg{fill:currentColor}\n.field{background:white;padding:0 12px;border:1px solid #dedfec;border-radius:12px;margin:9px 0}\n.field:focus-within{border-color:var(--v)}\ninput[type=search]{border:0;outline:none;width:100%;background:none;height:43px;font-size:16px}\n.scroll,article{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c4c4df88 transparent}\n.items{padding:0 10px 15px}\n.entry{display:flex;align-items:flex-start;border-radius:14px;margin:3px 0;padding:4px 3px 4px 0}\n.entry:hover{background:#f3f3fa}\n.chosen,.chosen:hover{background:linear-gradient(110deg,#ece9ff,#e7f0ff)}\n.entry>button:first-child{display:block;text-align:left;flex:1;min-width:0;padding:10px 0 10px 14px}\n.entry b,.excerpt,.meta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.meta{font-size:12px;color:#686e84;font-weight:400}\n.excerpt{font-size:13px;color:#62667b;margin-top:4px;font-weight:400}\n.entry b{margin:4px 0;font-size:15px;letter-spacing:-.4px}\n.entry svg{width:18px}\n.entry button+button:not(.star){color:#878ba0}\n.chosen b{color:#5141a2}\n.tag{color:var(--v);font-weight:600;margin-right:6px}\n\nnav,footer{height:64px;flex:none;background:white;justify-content:space-around;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}\nnav button{flex:1;flex-direction:column;font-size:12px;gap:2px;color:var(--m);height:100%}\nnav button.accent{font-weight:700}\nsection{position:relative;background:var(--paper,white);color:var(--ink,#28283c)}\narticle{padding:60px 0 80px;overflow-wrap:anywhere;outline-offset:-3px;position:relative}\n.top,footer{position:absolute;left:0;right:0;padding-inline:16px;z-index:2;transition:opacity .18s,transform .2s;background:var(--paper,white);color:inherit}\n.top{top:0;height:56px;justify-content:space-between;font-size:14px}\n.top span{font-size:13px;font-variant-numeric:tabular-nums;position:absolute;left:50%;transform:translateX(-50%)}\nfooter{bottom:0;justify-content:space-between;font-size:14px;border-color:#9993bc30}\nfooter button:nth-child(2){font: bold 21px Georgia}\n.quiet :is(footer,.top){opacity:0;pointer-events:none;transform:translateY(100%)}\n.quiet .top{transform:translateY(-100%)}\n.solo header{display:none}\n.solo aside{display:none}\n.solo .top{padding-right:10px}\n\n.page{max-width:668px;padding:0 var(--pad);margin:auto}\n.hero{position:relative;padding:35px 0 30px;margin-bottom:25px;isolation:isolate}\n.sky{position:absolute;width:60%;height:100%;right:0;top:0;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 70%);opacity:.85}\n.hero h1{font:700 clamp(24px,3cqw,32px)/1.4 \"Batang\",serif;letter-spacing:-1px;margin:9px 0 12px;max-width:85%;word-break:keep-all}\n.hero button{padding:0;vertical-align:middle}\n.hero small{color:inherit;opacity:.73}\n.kicker{font:bold 11px Georgia;letter-spacing:2.5px;color:#8576cc}\n.prose{font-size:var(--size);line-height:var(--lh);font-family:var(--font);letter-spacing:-.015em;word-break:keep-all}\n.prose p{margin-bottom:var(--gap)}\n.end{margin:35px 0;width:100%;background:var(--l);color:#594aa4;min-height:55px;white-space:normal}\n.end span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}\nmark{background:#ffe499;color:#392e36;border-radius:3px}\n.empty{text-align:center;padding:50px 12px;color:#676b84}\n.empty button{margin-top:10px}\n\n.settings{width:min(660px,100%);margin:auto;padding:25px 24px}\n.settings h2{margin:0 0 20px}\n.option{width:100%;text-align:left;justify-content:start;gap:16px;padding:14px 10px}\n.option small{display:block;margin-top:3px}\n.option svg:first-child{color:var(--v)}\n.settings nav{max-width:560px}\n.veil{position:absolute;inset:0;background:#18133133;z-index:5;display:flex;align-items:end;justify-content:center}\n.panel{background:white;color:#26253a;width:min(100%,520px);max-height:62%;overflow:auto;border-radius:22px 22px 0 0;padding:14px 24px 24px;box-shadow:0 -6px 30px #27265014;animation:up .2s ease-out}\n@keyframes up{from{transform:translateY(30px);opacity:1}\n}\nlabel.row{margin:13px 0;min-height:36px;font-size:14px}\ninput[type=range]{accent-color:var(--v);min-width:0;margin:0 12px}\noutput{min-width:46px;text-align:right}\n#toast{position:absolute;bottom:78px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#302c48;color:white;border-radius:12px;z-index:8;font-size:13px;width:max-content;max-width:93%;pointer-events:none}\n#toast:empty{display:none}\n.primary{background:var(--v);color:white;padding:0 22px}\n\n@container(max-width:820px){aside{flex:1;border:0}\n.tools{padding:10px 17px}\n.page{--pad:20px}\n.top,footer{padding-inline:6px}\n.hero{padding:22px 0 18px;margin-bottom:17px}\n.sky{width:58%;opacity:.62}\nheader{padding:0 10px 0 16px;height:54px}\nheader span{font-size:12px;margin-left:5px}\n.settings{padding:16px}\n.entry{margin:0}\n.panel{padding:10px 17px 18px}\n.top button{font-size:13px}\n.top{gap:0}\n.hero h1{max-width:100%}\n.top span{font-size:12px}\n}\n\n@media(max-width:650px){:host{padding:0}\n#app{border-radius:0;max-height:none}\nnav,footer{height:calc(58px + env(safe-area-inset-bottom))}\n}\n\n@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}\n}\n\n.night .sky{opacity:.17}\n.night section .star,.night section .kicker{color:#cfc3ff}\n.night section button:hover{color:#cfc3ff}\n.hero h1{overflow-wrap:anywhere}\n.sky{border-radius:15px}\n.entry .meta{font-size:12px}\n@container(max-width:420px){.sky{opacity:.34}\n.hero h1{font-size:23px}\n.top span{left:51%}\n.top button{padding:0 5px}\n.tools select{max-width:52%}\n}\n\n:host{--v:#6048bc;--m:#636980}\n\n.tools{padding:14px 18px 10px}\n.tools .row+.row{margin-top:7px}\n\n.tools h2 small{font-weight:600;color:var(--v);margin-left:4px}\nnav .accent{background:#f4f2ff;border-radius:14px}\nnav{padding:5px 9px calc(5px + env(safe-area-inset-bottom));gap:4px}\n\n.entry .meta{color:#64677e}\n.entry .tag{color:#6045b1}\n.entry b{font-size:15px}\n.entry{margin:1px 0}\n.entry>button:first-child{padding-block:9px}\n\nsection{overflow:hidden}\n.top .row{gap:0}\n.top button,footer button,.panel button,.entry button{min-height:44px;min-width:44px}\n\narticle{overflow-anchor:none;scroll-padding-block:65px 78px}\n\n.hero h1{font-family:Batang,\"바탕\",serif;max-width:96%;font-size:clamp(23px,2.5cqw,30px)}\n\n.sky{mask-image:linear-gradient(90deg,transparent,#000 85%);width:54%;opacity:.68}\n\n.top>span{white-space:nowrap}\n.quiet.bottom footer{opacity:1;transform:none;pointer-events:auto}\n\nfooter button:nth-child(2){font:700 21px sans-serif;gap:1px;align-items:baseline;padding-top:10px}\nfooter button:nth-child(2) i{font:600 14px sans-serif}\nfooter button:last-child svg{order:2}\n\n.panel{overscroll-behavior:contain;padding:0 18px 16px;max-height:78%;overflow-wrap:anywhere}\n\n.panel>.row:first-child{position:sticky;top:0;background:white;z-index:1;padding:9px 0}\n\n.panel .option{padding:10px;gap:11px}\n.panel .option svg{width:18px}\n\n.veil{background:#22213c30}\n.veil.prefs{background:#22213c0b}\n.prefs .panel{max-height:59%}\n\n.control{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:6px 0;font-size:14px;font-weight:600}\n\n.control>div{display:flex;gap:5px;align-items:center}\n.control button{min-width:44px;padding:0 9px;background:#f4f5fa;border-radius:11px}\n.control button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--v);color:var(--v)}\n\n.step{width:150px;justify-content:space-between}\n.step button{font:22px sans-serif}\n.step output{min-width:36px;text-align:center;font-variant-numeric:tabular-nums}\n.panel .step button:disabled{opacity:.45}\n\n.control button.swatch{box-shadow:inset 0 0 0 1px #20214222;font-size:17px}\n.swatch[aria-pressed=true]{outline:2px solid var(--v);outline-offset:-2px}\n\n.control .fonts button{min-width:72px}\n.danger{color:#ac3d57}\n.panel p{margin:8px 0 14px}\n.panel input,.panel select,.panel textarea,.setup input{width:100%;max-width:100%;font:16px/1.6 inherit;font-size:16px;padding:10px;border:1px solid #d4d4e4;border-radius:10px;margin:5px 0 10px}\n\n.panel textarea{height:28vh}\n.paper{white-space:pre-wrap;line-height:1.85;font-size:16px}\n.act{display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap}\n.settings .sampletext{margin-bottom:18px;overflow-wrap:anywhere}\n\n.notes{padding:12px;background:var(--l);color:#5542a6;border-radius:14px;font-size:14px;margin:8px 0}\n.setup{margin:auto;width:min(100%,480px);padding:20px;overflow:auto;max-height:100%}\n.setup h2{margin-bottom:10px}\n.setup label{display:flex;align-items:center;gap:10px;padding-block:10px}\n.setup input[type=checkbox]{width:19px;margin:0;height:19px;accent-color:var(--v)}\n.setup .primary{width:100%}\n.setup .field input{border:0;width:100%;min-width:0;margin:0;padding-inline:0}\n.setup .field{padding-right:2px}\n.setup button:disabled{color:#fff}\n\n.settings .option{overflow-wrap:anywhere}\n.panel .primary:hover,.primary:hover:not(:disabled){background:#4e389f;color:white}\n.night mark{background:#ffdf80;color:#211b2b}\n\n@container(min-width:821px){.veil.prefs{align-items:stretch;justify-content:flex-start;top:64px}\n.prefs .panel{width:332px;max-height:100%;border-radius:0;border-right:1px solid var(--line);box-shadow:4px 0 25px #2626420e}\n.solo .veil.prefs{top:0}\n.solo:has(.prefs) main{margin-left:332px}\n.veil:not(.prefs){align-items:center}\n.veil:not(.prefs) .panel{border-radius:20px;max-width:430px}\n.hero{padding:27px 0 24px;margin-bottom:20px}\n}\n\n@container(max-width:820px){.page{--pad:20px}\n.top>span{left:45%}\n.top{padding:0 6px}\n.top button{min-width:40px;padding:0 4px}\n.panel{padding-bottom:calc(14px + env(safe-area-inset-bottom))}\n.control{margin-block:4px}\nheader span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.hero{padding:16px 0 14px}\n.hero h1{margin:8px 0}\n.tools{padding:8px 14px}\n.settings{padding:15px}\n.field{margin:5px 0}\n.entry>button:first-child{padding-block:7px}\n.panel{padding-inline:15px}\n}\n\n@container(max-width:360px){.top>span{font-size:11px;left:42%}\n.top button{min-width:36px;gap:1px}\n.top button:first-child{font-size:12px}\n.top .row{gap:0}\n.top svg{width:18px}\n.control{font-size:13px}\n.settings{padding:11px}\n.panel{padding-inline:11px}\n.control>div{gap:4px}\n.top{padding-inline:3px}\nfooter button{padding:0 6px;gap:3px}\n}\n\n@media(max-width:650px){}\n\n.prose p,.hero h1,.hero small{overflow-wrap:anywhere;word-break:normal}\n.prose p{word-break:keep-all}\n.settings h2.row{margin-bottom:12px}\n.notes{line-height:1.5}\n.panel:focus{outline:none}\n.settings .sampletext{word-break:normal}\n.panel input{font-family:inherit}\n.top button[data-a=more]{letter-spacing:0}\nfooter{height:calc(64px + env(safe-area-inset-bottom))}\narticle{padding-bottom:calc(82px + env(safe-area-inset-bottom))}\n\n[hidden]{display:none!important}\n:host{width:100%;min-width:0;letter-spacing:normal;text-align:left;white-space:normal}\ninput,textarea,select{min-width:0;max-width:100%;font:inherit;color:inherit}\nheader span,.meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}\nheader strong{white-space:nowrap}\n.prose p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}\n.prose{padding-bottom:2em}\n.tools{flex:none}\n.settings,.panel,.notice,.empty{overflow-wrap:anywhere}\n.settings textarea,.panel textarea,.setup textarea{width:100%;min-height:84px;margin:8px 0 14px;border:1px solid #d7d5e7;border-radius:12px;padding:10px;font-size:16px;resize:vertical}\n.settings label,.intro label{display:block;margin-top:12px;font-weight:600}\n.settings h3{margin:16px 0 6px}\n.settings p,.panel p,.notice{line-height:1.65;white-space:pre-wrap}\n.settings p{margin:12px 0;color:#595d76}\n.settings .sample{background:var(--paper);color:var(--ink);font:var(--size)/var(--lh) var(--font);padding:14px min(10%,var(--pad));border-radius:12px;border:1px solid var(--line);margin:14px 0}\n.sample p{margin:0 0 var(--gap);color:inherit}\n.settings .option{border-bottom:1px solid var(--line);min-height:56px}\n.option:not(:disabled):after{content:'›';margin-left:auto;color:var(--m);font-size:18px}\n.wrap{display:flex;align-items:center;gap:7px;flex-wrap:wrap}\n.notice{padding:8px 16px;background:#f3f1ff;color:#514496;font-size:13px;max-height:24%;overflow:auto;flex:none}\n.notice button{min-height:32px}\n.intro{max-width:530px;margin:4vh auto 0;padding:10px 22px 40px}\n.intro h2{font-size:25px;margin:12px 0}\n.intro p{margin:8px 0 16px;color:#62657b}\n.intro .choice{display:inline-flex;align-items:center;gap:6px;background:#f3f1ff;border-radius:12px;padding:10px;color:#5646a9;margin:5px 5px 5px 0;overflow-wrap:anywhere;max-width:100%}\n.choice input{width:18px;height:18px;accent-color:var(--v);flex:none}\n.intro details{margin:10px 0}\nsummary{cursor:pointer}\n.intro .primary{width:100%;margin:12px 0}\n.hint{font-size:13px;color:var(--m);margin:10px 0}\n.panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.75;user-select:text}\narticle:focus:not(:focus-visible){outline:none}\n#app header button{flex-shrink:0}\n@container(max-width:380px){header{gap:4px;padding:0 6px}header span{margin-left:2px}.tools h2{font-size:18px}.tools h2 small{margin-left:0}}\nnav{padding-bottom:env(safe-area-inset-bottom);flex:none}\nnav button{min-width:0}\n#toast{overflow-wrap:anywhere;text-align:center}\n.entryTitle{display:flex;align-items:center;gap:6px;margin:4px 0;min-width:0}\n.entry .entryTitle b{min-width:0;margin:0;font-size:16px;font-weight:700}\n.entry .tag{margin:0;flex:none;white-space:nowrap;font-size:12px;line-height:20px;font-weight:700;background:#e9e5ff;color:#5237a8;padding:0 7px;border-radius:7px}\n.chosen .tag{background:#fff}\n.entry .excerpt{font-size:14px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-height:3em}\n.bookmark{width:44px;height:44px;min-width:44px;padding:0}\n.control button[aria-disabled=true]{opacity:.45;cursor:default}\n.step output{font-variant-numeric:tabular-nums;white-space:nowrap}\n.control .swatch{width:44px;height:44px;line-height:1}\n.settings .sample{height:140px;overflow:auto;contain:layout;overflow-anchor:none}\n.prefs .panel,.settings{overflow-anchor:none}\n#app.solo:has(.prefs) .top{z-index:6;pointer-events:none}\n#app.solo:has(.prefs) .top [data-a=close]{pointer-events:auto}\n@container(max-width:420px){.top .row{gap:0}.top button{padding:0 4px}.top span{left:43%}.top button:first-child{font-size:12px}.top svg{width:17px}.top{padding-inline:2px}.tools select{max-width:55%}}\n@media(max-height:480px){.tools{padding-block:2px}.tools .field{margin:1px}.tools button,.tools input[type=search]{min-height:34px;height:34px}header{height:40px}aside{overflow:auto}.items{min-height:90px}.prefs .panel{max-height:85%}}\n\n"+ ".intro textarea{display:block;width:100%;border:1px solid #c6c3e1;border-radius:12px;padding:9px;font-size:16px;margin:8px 0}\n.writer select{background:white;font-size:14px}\n.writer input[type=checkbox]{height:19px;padding:0}\n.entry>button:hover:not(:disabled),.entry>button:focus-visible{background:transparent}\n.entry:not(.chosen):is(:hover,:focus-within){background:#f0effa}\n.entry>button:focus-visible{outline:2px solid var(--v);outline-offset:-2px}\n.hero .writerLink{font:inherit;color:inherit;text-decoration:underline;text-underline-offset:4px;padding:4px 0;min-height:32px;overflow-wrap:anywhere}\n.writer{display:grid;gap:12px;overflow-wrap:anywhere}\n.writer strong,.writer small{display:block}\n.writer small{color:#655c81;font-size:13px}\n.writer label,.writer summary,.relation summary{display:block;padding:9px 0;cursor:pointer;font-weight:600}\n.writer summary::before,.relation summary::before{content:\"▸ \";color:#6550b6}\n.writer details[open]>summary::before,.relation[open]>summary::before{content:\"▾ \"}\n.writer input[type=checkbox]{width:18px;margin-right:6px;vertical-align:middle;accent-color:#5946ba}\n#writerName{width:100%;height:44px;margin-top:6px;padding:10px;border:1px solid #bbb6d8;border-radius:10px}\n.writer .question,#writerScope:not(:empty),.relation{background:#f3f2fc;padding:12px;border-radius:14px;margin-bottom:6px}\n.writer .question div,.writerActions{display:flex;gap:8px;padding-top:10px}\n.writerActions{position:sticky;bottom:0;background:white;justify-content:flex-end}\n.writerActions button{flex:1}\n#names button,.relation button{border:1px solid #dedbf2;border-radius:14px;margin:2px;display:inline-flex;gap:6px;background:white;max-width:100%}\n#names .picked{border-color:#6043cb;background:#eeeaff}\n#writerNotice{color:#983a33}\n#writerScope p,.relation p{margin:4px 0;font-size:14px}\n#names{max-height:26vh;overflow:auto}\n\n"+ ".people,.welcome,.impact,#peopleDialog{overflow-wrap:anywhere}\n.people p,.people small{color:#595579}\n.personTools,.personActions,.undo{display:flex;align-items:center;gap:6px;flex-wrap:wrap}\n.personTools{position:sticky;top:0;background:#fff;padding:10px 0;z-index:1}\n.personTools input{flex:1;min-width:110px;padding:10px;border-radius:12px;border:1px solid #d4d1e5;color:#25243f;background:white}\n.people summary,#writerScope summary{cursor:pointer;font-weight:600;padding:10px 2px}\n.person{padding:14px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;border-bottom:1px solid var(--line)}\n.person small{grid-column:1}\n.personActions{grid-column:2;grid-row:1/4}\n.person label{margin:0;cursor:pointer}\n.person input,.people input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:#5a45bf;margin-right:9px}\n.person:has(:checked){background:#eeeaff;border-radius:13px}\n.person button,.people .relation button,#peopleDialog button:not(.primary),.welcome button:not(.primary),.undo button{background:#f1effa;color:#503aa4;padding:7px 12px;border-radius:11px;min-height:39px}\n.person button[data-a^=peopleDelete]{color:#894451;background:transparent}\n.welcome,.undo,.impact,#checkKeys{border-radius:14px;background:#f2efff;color:#453586;padding:12px;margin:8px 0;font-size:14px}\n.welcome{margin:6px 14px;max-height:30%;overflow:auto;flex:none}\n.welcome p{margin:4px 0 8px}\n.welcome button,.people button,#peopleDialog button{margin:2px}\n.people .primary,.welcome .primary{background:#5744ba;color:white;border-radius:11px;padding:9px 12px}\n#peopleDialog label{display:block;font-weight:600;margin:12px 0}\n#peopleDialog textarea,#peopleDialog input{display:block;margin-top:6px;line-height:1.55}\n.personActions small{font-weight:600}\n#peopleEmpty[hidden]{display:none}\n@container(max-width:610px){.person{padding:12px 0;display:flex;align-items:flex-start;flex-direction:column}.personActions{gap:2px}.person button{font-size:13px;padding:7px 9px}.personTools{top:-2px}.person label{padding-block:7px}}\n\n";app.id='app';shadow.append(css,app);
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.5.2',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.5.3',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -8788,9 +8815,10 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     function fromCards(){
       const s=session,cards=s.authors?.cards;
       if(!s.readyList||s.authors?.units!==s.responses)return [];
+      const directory=BookList.directory(s.edits);
       return cards.filter(c=>c.list&&c.uid&&c.piece&&!s.edits?.[c.uid]?.excluded).map(c=>{
-        const l=c.list;
-        return {uid:c.uid,card:c,author:l.authorName,baseTitle:l.authorName+'의 일기 '+String(l.ordinal).padStart(2,'0'),
+        const l=c.list,person=directory.get(BookList.norm(l.authorName));
+        return {filterName:person?.label||l.authorName,deletedAuthor:!!person?.deleted,otherNames:person?.names||[],uid:c.uid,card:c,author:l.authorName,baseTitle:l.authorName+'의 일기 '+String(l.ordinal).padStart(2,'0'),
           title:l.title,custom:!!s.titles?.[c.uid],date:dateLabel(l.date),preview:l.preview.text,
           star:s.pendingStars?.get(c.uid)?.value??!!s.edits?.[c.uid]?.favorite,
           ordinal:l.ordinal,body:c.piece.body,resume:c.uid===s.position?.uid};
@@ -8800,11 +8828,11 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       const q=st.query.trim().toLowerCase();
       st.visible=st.rows.filter(r=>{
         r.excerpt='';
-        if(st.author&&r.author!==st.author||st.starred&&!r.star)return false;
+        if(st.author&&r.filterName!==st.author||st.starred&&!r.star)return false;
         if(!q)return true;
         const i=r.body.toLowerCase().indexOf(q);
         if(i>=0)r.excerpt=r.body.slice(Math.max(0,i-12),i+q.length+90);
-        return i>=0||[r.author,r.title,r.baseTitle,r.date].some(x=>x.toLowerCase().includes(q));
+        return i>=0||[r.author,r.title,r.baseTitle,r.date,...r.otherNames].some(x=>x.toLowerCase().includes(q));
       }).map(r=>r.uid);
     }
     function model(){
@@ -8838,7 +8866,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       (get('.panel input')||get('.panel button'))?.focus({preventScroll:true});
     }
     function safeToLeave(){
-      const dirty=['#rename','#writerName','#globalKeys','#roomKeys','#manual'].some(sel=>{
+      const dirty=['#mainName','#otherNames','#rename','#writerName','#globalKeys','#roomKeys','#manual'].some(sel=>{
         const field=get(sel);return field&&field.value!==field.defaultValue;
       });
       return !dirty||window.confirm('저장하지 않은 입력이 있습니다. 저장하지 않고 닫을까요?');
@@ -8853,7 +8881,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       if(safeToLeave())closeReader();
     }
     function dismiss(saved=false){
-      if(!saved&&(get('#rename')||get('#writerName'))&&!safeToLeave())return;
+      if(!saved&&(get('#rename')||get('#writerName')||get('#peopleDialog'))&&!safeToLeave())return;
       capture();get('.veil')?.remove();
       for(const el of st.suspended||[])el.inert=false;
       st.suspended=[];
@@ -8862,8 +8890,21 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       if(st.focus)get('[data-a="'+st.focus+'"]')?.focus({preventScroll:true});
     }
     function intro(){
-      return '<div class=scroll><div class=intro><small>MOABOM　/　시작하기</small><h2>'+(st.fresh?'모아봄에 오신 걸 환영해요':'이 방의 일기를 모아 볼까요?')+'</h2><p>일기를 요청할 때 쓴 단축어를 선택하세요. '+(trial?'테스트 결과는 종료할 때 사라집니다.':'요청과 연결된 일기를 이 브라우저에 저장합니다.')+'</p><div id=suggest></div><details id=others><summary>다른 단축어 보기</summary><div></div></details><label>직접 추가 · 한 줄에 하나씩<textarea id=manual rows=2 placeholder="/일기"></textarea></label><div id=scan class=hint></div>'+(trial?B('trialScan','대화 수집 및 단축어 탐색','refresh'):'')+B('haltScan','탐색 중단')+B('collect','일기 수집 시작','','primary')+B('settings','설정','set')+B('skip','안내 건너뛰기')+'</div></div>';
+      return '<div class=scroll><div class=intro><div class=row><small class=grow>모아봄 · 시작하기</small>'+B('skip','안내 건너뛰기')+'</div><h2>'+(st.fresh?'모아봄에 오신 걸 환영해요':'이 방의 일기를 모아 볼까요?')+'</h2><p>일기를 요청할 때 쓴 단축어를 골라 주세요. 여러 개 골라도 돼요.</p>'+
+        '<div id=scan class=hint role=status></div>'+(trial?B('trialScan','대화 수집 및 단축어 탐색','refresh'):'')+B('haltScan','탐색 중단')+
+        '<div id=suggest></div><details id=others><summary>다른 단축어 보기</summary><div></div></details><label>목록에 없다면 직접 입력하세요<textarea id=manual rows=2 placeholder="/일기처럼 한 줄에 하나씩"></textarea></label>'+
+        '<p id=checkKeys></p>'+B('collect','이 방에서 일기 찾기','','primary')+
+        '<small>'+(trial?'테스트 결과는 종료할 때 사라져요.':'찾은 일기는 이 브라우저에 저장해요. 단축어는 설정에서 바꿀 수 있어요.')+'</small></div></div>';
     }
+    function selectionNote(){
+      const note=get('#checkKeys');if(!note)return;
+      const chosen=Array.from(session.startup?.controls?.values()||[]).filter(x=>x.input.checked).map(x=>x.input.value);
+      const names=[...new Set([...chosen,...commands(get('#manual').value)].map(slashName).filter(x=>x.length>1))];
+      note.textContent=names.length?'선택한 단축어 · '+names.join('  '):'단축어를 한 개 이상 선택하거나 입력해 주세요.';
+      get('[data-a=collect]').disabled=!names.length;
+    }
+
+
     function progress(){
       if(!normal()||!get('#scan'))return;
       const state=session.startup;
@@ -8876,20 +8917,20 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         if(!l||!app.contains(l)){
           l=c.shelf=document.createElement('label');l.className='choice';
           const input=document.createElement('input');input.type='checkbox';
-          input.onchange=()=>{c.input.checked=input.checked};
+          input.onchange=()=>{c.input.checked=input.checked;selectionNote()};
           l.append(input,document.createElement('span'));
           get(c.label.parentElement===btn('firstList')?'#suggest':'#others div').append(l);
         }
         l.firstChild.checked=c.input.checked;l.firstChild.disabled=c.input.disabled;l.lastChild.textContent=c.title.textContent;
       }
-      get('#others').hidden=!get('#others div').children.length;
+      selectionNote();get('#others').hidden=!get('#others div').children.length;
     }
     function config(v){
       let html='',i=st.sub;
       if(i<0)html=names.map((n,i)=>option('menu'+i,n,['book','person','refresh','list','box','info','info'][i])).join('');
       if(i===4)html='<p>일기 전체 백업과 복원은 준비 중입니다. 기존 시험본에서 만든 설정 이전 파일만 가져올 수 있습니다.</p>'+option('migrate','이전 설정 가져오기','box')+'<p role=status id=migration></p>';
       if(i===0)html='<div class=sample><p>오늘의 한 페이지</p>나만의 속도로 읽어 보세요.</div>'+v.preferences;
-      if(i===1)html='<p>작품과 이 방에서 찾은 인물 후보를 확인하고 자료를 다시 조회할 수 있습니다.</p>'+option('cast','인물 정보 보기','person')+rulesPanel();
+      if(i===1)html=peoplePanel();
       if(i===2)html='<p>한 줄에 하나씩 입력하세요. 새로 등록한 단축어로 과거 대화까지 찾으려면 전체 갱신하세요.</p><label>모든 방 공통<textarea id=globalKeys>'+esc(btn('common').value)+'</textarea></label><label>이 방 전용<textarea id=roomKeys>'+esc(btn('local').value)+'</textarea></label>'+B('saveKeys','단축어 저장','','primary')+option('refresh','일반 갱신','refresh')+option('full','전체 갱신','refresh');
       if(i===3)html='<h3>저장된 일기 '+st.rows.length+'편</h3><p>'+esc(session.book?'마지막 수집 '+new Date(session.book.completedAt).toLocaleString('ko-KR'):'아직 수집하지 않았습니다.')+'</p>'+option('full','전체 갱신','refresh')+option('guide','수집 안내 다시 보기','book')+(current()?option('rename','현재 일기 제목 수정','book'):'')+'<div id=issues></div>';
       if(i===5)html='<p>수집과 저장 상태를 확인할 수 있습니다. 상세 진단에는 단축어와 인물 후보가 포함됩니다. 개인 자료를 공개하지 마세요.</p>'+option('simple','진단 복사','info')+option('detail','상세 진단 복사','list')+option('file','진단 JSON 저장','box')+'<p role=status id=result></p>';
@@ -8898,18 +8939,35 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     }
     function devActions(){return option('dev','개발자 화면 열기','set')+option('lock','개발자 모드 해제')}
 
+    function stage(s){
+      if(s.loading)return '저장한 일기를 불러오고 있어요.';
+      if(run?.busy)return '일기를 찾고 있어요 · 메시지 '+run.d.uniqueRows+'개 확인';
+      if(s.savingBook)return '찾은 일기를 이 브라우저에 저장하고 있어요.';
+      if(s.responses?.length&&!s.readyList&&s.authors?.failed)return '목록을 만들지 못했어요. 저장한 기록은 남아 있어요.';
+      if(s.responses?.length&&!s.readyList)return '저장한 일기로 목록을 정리하고 있어요.';
+      return '';
+    }
     function status(){
       const el=get('.notice');if(!el)return;
       const s=session,failed=run&&!run.busy&&(!run.d.complete||['failed','withheld'].includes(run.d.storage));
-      const msg=s.loading?'저장된 일기를 불러오는 중…':btn('rNotice').textContent;
-      if(st.reading&&!st.settings&&!failed&&!run?.busy&&!s.writing&&!s.error&&!s.readError&&s.settingsOK&&!s.book?.changes?.positionReset){
-        el.hidden=true;el.textContent='';return;
+      const pending=stage(s),problem=s.authors?.failed&&!s.readyList;
+      let msg=pending||s.error||s.readError||(!s.settingsOK?'설정을 저장하지 못했어요.':'');
+      if(!msg&&failed)msg=run.d.status.includes('중단')?'일기 찾기를 중단했어요.':'대화를 끝까지 확인하지 못했어요.';
+      if(!msg&&!st.reading&&!st.settings&&s.readyList&&s.notice&&st.rows.length){
+        msg=s.notice.replace(/^(최근 갱신|전체 확인) 저장 완료 · /,'');
       }
-      el.innerHTML=esc(msg)+(run?.busy?B('stop','중단'):failed&&!s.writing?B('retry','다시 시도'):'');
-      el.hidden=!el.textContent;
+      if(!msg&&s.book?.changes?.positionReset)msg='읽던 문단을 찾지 못해 처음으로 이동했어요.';
+      const retry=failed&&!s.writing&&!s.stale&&s.loaded;
+      const action=problem?B('retryList','목록 다시 열기')+B('helpList','문제 해결'):
+        run?.busy?B('stop','수집 중단'):retry?B('retry',s.error&&eligible(run)?'저장 다시 시도':'다시 찾기'):'';
+      const html=esc(msg)+action;
+      if(el.dataset.message!==html){el.innerHTML=html;el.dataset.message=html}
+      el.hidden=!msg;
       const refresh=get('[data-a=refresh]');
       if(refresh)refresh.disabled=!!(s.loading||s.writing||run?.busy);
     }
+
+
     function draw(jump=false){
       if(!normal()||!reader.open||st.s!==session)return;
       if(get('.veil')){st.pending=true;return}
@@ -8931,21 +8989,21 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         st.current=st.rows[0].uid;
       }
       if(!st.rows.length&&s.readyList)st.reading=st.folded=false;
-      if(st.rows.length&&!st.rows.some(r=>r.author===st.author))st.author='';
+      if(st.rows.length&&!st.rows.some(r=>r.filterName===st.author&&!r.deletedAuthor))st.author='';
       const v=model(),first=!s.book&&!run&&!s.loading&&!s.error&&!st.skip;
       let body;
       if(st.settings)body=config(v);
       else if(first)body=intro();
       else if(!st.rows.length){
-        const waiting=s.loading||s.writing||s.responses?.length&&!s.readyList&&!s.authors?.failed;
-        const label=waiting?'일기를 준비하고 있어요':run?.busy?'대화를 확인하고 있어요':s.error?'저장 기록을 확인해 주세요':s.authors?.failed?'일기를 나누지 못했습니다. 응답 원문은 개발자 화면에서 확인하세요.':
-          run&&!run.d.complete?'수집이 완료되지 않았어요':s.book?'표시할 일기가 없어요':'첫 일기를 모아 보세요';
-        body='<div class=scroll><div class=empty><h2>'+label+'</h2><p class=hint>'+(s.book?'일기 단축어와 수집 범위를 확인해 주세요.':'사용할 단축어를 선택하고 수집을 시작하세요.')+'</p>'+
-          (waiting||run?.busy?'':B('refresh',s.book?'갱신':'수집 시작','refresh','primary')+B('commands','수집 설정'))+'</div></div>'+v.navigation;
+        const waiting=stage(s)||s.error||run&&!run.d.complete;
+        body='<div class=scroll><div class=empty>'+(waiting?'':'<h2>'+(s.book?'표시할 일기가 없어요':'첫 일기를 모아 보세요')+'</h2><p>일기를 요청할 때 쓴 단축어를 확인해 주세요.</p>'+
+          B('refresh',s.book?'다시 찾기':'일기 찾기','refresh','primary')+B('commands','단축어 확인'))+'</div></div>'+v.navigation;
+
       }else body='<main>'+(v.solo?'':v.list)+v.reader+'</main>';
       const solo=v.solo&&!st.settings&&!!st.rows.length;
       app.classList.toggle('solo',solo);
       app.innerHTML=(solo?'':v.header)+'<div role=status class=notice hidden></div>'+body;
+      if(st.welcome&&!st.settings&&st.rows.length)get('aside .tools')?.insertAdjacentHTML('afterend',welcome());
       if(get('#issues')&&!btn('editIssues').hidden)get('#issues').append(btn('editIssues').cloneNode(true));
       const manual=get('#manual');if(manual)manual.value=btn('firstExtra').value;
       if(unlocked&&!solo)get('header')?.insertAdjacentHTML('beforeend',B('dev','개발자'));
@@ -8973,7 +9031,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         queued=false;if(!normal()||!reader.open)return;
         status();progress();
         if(get('.veil')){st.pending=true;return}
-        if(st.settings){st.rows=fromCards();return}
+        if(st.settings){st.rows=fromCards();if(st.sub===1&&!st.selected&&!get('#personSearch')?.value&&st.peopleStamp!==session.castStamp)draw();return}
         if(get('#manual')&&!run&&!session.book&&!session.error)return;
         if(run?.busy&&get('main'))return;
         draw();
@@ -8984,7 +9042,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       a.dataset.uid=r.uid;
       const section=get('section');
       let on=true,down=null,drag=false,last=0;
-      function menus(show){on=show;ui.menus(section,on)}
+      function menus(show){ui.menus(section,show);on=!section.classList.contains('quiet')}
       restore(a,st.places.get(r.uid));
       if(jump&&st.query.trim()){
         const hit=a.querySelector('mark');a.scrollTop=hit?hit.getBoundingClientRect().top-a.getBoundingClientRect().top+a.scrollTop-90:0;
@@ -9025,7 +9083,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     }
     function openRow(uid){
       if(!uid)return;
-      capture();st.reading=true;st.current=uid;st.settings=false;
+      capture();st.welcome=false;st.reading=true;st.current=uid;st.settings=false;
       if(st.query.trim())st.places.delete(uid);
       const r=current();changePosition(r,st.places.get(uid)||{fraction:0});
       st.reveal=!st.small&&!st.folded;
@@ -9062,8 +9120,208 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       st.settings=st.returnSettings;st.sub=-1;
       setMode(true);layout();draw();
     };
+    // Only names and reversible relationships are recorded, not copies of diaries.
+    function peopleData(){
+      const edits=session.edits||{},norm=BookList.norm,idx=BookList.directory(edits);
+      const list=[],seen=new Map(),pending=[[],[],[]];
+      const blocked=new Set([...(session.authors?.persona||[]),...(session.authors?.ctx?.persona||[]),...(session.extraPersona||[])].map(norm));
+      function include(name){
+        if(!name||typeof name!=='string'||!norm(name))return;
+        const g=idx.get(norm(name)),key=g?'id:'+g.id:'auto:'+name;
+        if(!seen.has(key)){
+          const entry={label:name,names:[name],...g,rows:[],aliases:[],index:list.length};
+          seen.set(key,entry);list.push(entry);
+        }
+        return seen.get(key);
+      }
+      for(const [i,row] of st.rows.entries()){
+        const d=row.card.classification,f=row.card.writer;
+        if(d.state==='suggested'){
+          const person=include(row.author);if(person)person.rows.push(row);
+        }else{
+          if(f.condition&&f.single&&!blocked.has(norm(f.single)))include(f.single);
+          const conflict=d.source==='hold'||f.auto.reason==='conflict'||/conflict|ambiguous|typo|pending/i.test(f.auto.reason)||f.auto.names.length>1;
+          pending[conflict?1:d.names.length?0:2].push({row,i});
+        }
+      }
+      for(const g of edits.directory?.groups||[])include(g.label);
+      for(const p of edits.writerPeople||[])include(p.name);
+      for(const r of edits.authorRules||[]){
+        const p=include(r.to);
+        if(r.type==='alias'&&p&&!p.aliases.includes(r.from))p.aliases.push(r.from);
+      }
+      for(const p of session.cast?.people||[])if(!blocked.has(norm(p.name)))include(p.name);
+      const visible=list.filter(p=>!p.deleted),pairs=[],excluded=new Set(edits.directory?.apart||[]);
+      // Offer only visible pairs with cast evidence or a complete name token in common.
+      const byName=new Map(visible.map(p=>[norm(p.label),p]));
+      const offered=new Set();
+      function suggest(a,b,why){
+        if(!a||!b||a===b||!a.rows.length&&!b.rows.length)return;
+        const key=JSON.stringify([a.label,b.label].map(norm).sort());
+        if(offered.has(key)||excluded.has(key))return;
+        offered.add(key);pairs.push({a,b,key,why});
+      }
+      for(const p of session.cast?.people||[])if(Array.isArray(p.aliases)){
+        for(const n of p.aliases)if(typeof n==='string')suggest(byName.get(norm(p.name)),byName.get(norm(n)),'작품의 다른 이름');
+      }
+      for(const p of visible){
+        const parts=norm(p.label).split(' ');
+        for(let i=1;i<parts.length;i++){
+          const name=parts.slice(0,i).join(' ');
+          if(name.length>=2)suggest(p,byName.get(name),'이름 일부가 같아요');
+        }
+      }
+      return {list,visible,pairs,pending,idx,stamp:session.authors?.byId,edits:session.edits};
+    }
+    function welcome(){
+      const d=peopleData(),authors=d.visible.filter(p=>p.rows.length),count=d.pending.flat().length;
+      if(authors.length<2&&!count&&!d.pairs.length)return '';
+      return '<div class=welcome><b>이 방에서 발견한 작성자</b><p>'+
+        esc(authors.slice(0,3).map(p=>p.label+' '+p.rows.length+'편').join(' · '))+
+        (authors.length>3?' 외 '+(authors.length-3)+'명':'')+(count?' · 확인할 일기 '+count+'편':'')+'</p>'+
+        B('peopleOpen','인물 정리','person','primary')+B('peopleLater','바로 읽기')+'</div>';
+    }
+    function peoplePanel(){
+      st.peopleStamp=session.castStamp;
+      const d=st.directoryView=peopleData(),{list,visible,pairs,pending}=d;
+      const removed=list.filter(p=>p.deleted);
+      const selected=st.selected||[],choosing=!!st.selected;
+      const card=p=>{
+        const aliases=p.names.filter(n=>n!==p.label);
+        return '<div class=person data-person="'+p.index+'">'+
+          (choosing?'<label><input type=checkbox data-select="'+p.index+'" '+(selected.includes(p.label)?'checked':'')+'>'+esc(p.label)+'</label>':
+            '<b>'+esc(p.label)+'</b>')+
+          (aliases.length?'<small>'+esc(aliases.join(' · '))+'</small>':'')+
+          (p.aliases.length?'<small>이전 연결 · '+esc(p.aliases.join(', '))+'</small>':'')+
+          '<div class=personActions>'+(p.deleted?B('peopleRestore'+p.index,'복원'):choosing?'<small>'+p.rows.length+'편</small>':
+            (p.rows.length?B('peopleRead'+p.index,'일기 '+p.rows.length+'편 보기'):'')+
+            B('peopleEdit'+p.index,'이름 편집')+B('peopleDelete'+p.index,'삭제'))+'</div></div>';
+      };
+      const sections=pending.map((rows,k)=>!rows.length?'':'<details class=relation><summary>'+
+        ['작성자 후보를 확인해 주세요','작성자 단서가 서로 달라요','작성자를 선택해 주세요'][k]+' · '+rows.length+'편</summary>'+
+        rows.map(({row,i})=>B('peopleReview'+i,esc([row.date,row.title].filter(Boolean).join(' · '))+' 〉','','option')).join('')+'</details>').join('');
+      const suggestions=pairs.length?'<details class=relation><summary>같은 인물로 보이는 이름 · '+pairs.length+'건</summary>'+
+        pairs.map(({a,b,why},i)=>'<p>'+esc(a.label+' · '+b.label)+'<br><small>'+why+'</small></p>'+
+          B('peoplePair'+i,'같은 인물로 묶기')+B('peopleApart'+i,'별개로 유지')).join('')+'</details>':'';
+      const undo=st.undo&&st.undo.directory===session.edits?.directory;
+      return '<div class=people><p>이 방의 이름만 정리해요. 직접 바꾼 일기 제목은 그대로예요.</p>'+
+        (st.welcome?B('peopleLater','지금 읽기','book','primary'):'')+
+        (undo?'<div class=undo role=status>'+esc(st.undo.text)+B('peopleUndo','실행 취소')+'</div>':'')+
+        (!choosing?sections+suggestions:'')+
+        '<div class=personTools><input id=personSearch placeholder="이름이나 별명 검색" aria-label="인물 검색">'+
+        B('peopleChoose',choosing?'취소':'선택')+'</div>'+
+        (choosing?B('peopleMerge','같은 인물로 묶기 ('+selected.length+')','','primary',false,selected.length<2):'')+
+        '<p id=peopleEmpty hidden>일치하는 이름이 없어요.</p>'+
+        visible.filter(p=>p.rows.length).map(card).join('')+
+        '<details id=extraPeople><summary>그 외 인물 ('+visible.filter(p=>!p.rows.length).length+')</summary>'+visible.filter(p=>!p.rows.length).map(card).join('')+'</details>'+
+        (removed.length?'<details><summary>삭제한 인물 ('+removed.length+')</summary>'+removed.map(card).join('')+'</details>':'')+
+        (!choosing?rulesPanel()+option('cast','작품 인물 정보 보기','person'):'')+'</div>';
+    }
+    function storeDirectory(next,text,undo=false){
+      const prev=session.edits.directory||{groups:[],apart:[]};
+      saveWriter(edits=>{edits.directory=next},()=>{
+        st.undo=undo?null:{prev,directory:next,text};
+        st.selected=null;
+        if(get('#peopleDialog'))dismiss(true);
+      },text);
+    }
+    function peoplePopup(title,content,saveLabel,callback){
+      overlay(panel(title,'<div id=peopleDialog>'+content+'<p role=status id=writerNotice></p><div class=writerActions>'+
+        B('dismiss','취소')+B('peopleConfirm',saveLabel,'','primary')+'</div></div>'));
+      const dialog=get('#peopleDialog'),sessionEdits=session.edits,stamp=session.authors?.byId;
+      dialog.querySelector('[data-a=peopleConfirm]').onclick=e=>{
+        e.stopPropagation();
+        if(session.edits!==sessionEdits||stamp!==session.authors?.byId)return get('#writerNotice').textContent='저장 내용이 바뀌었어요. 닫고 다시 확인해 주세요.';
+        callback();
+      };
+    }
+    function peopleAction(action){
+      const d=st.directoryView,norm=BookList.norm,edits=session.edits||{},dir=edits.directory||{groups:[],apart:[]};
+      const i=Number(action.match(/\d+$/)?.[0]),cmd=action.replace(/\d+$/,''),p=d?.list[i];
+      if(cmd==='peopleOpen'){st.settings=true;st.sub=1;st.selected=null;return draw()}
+      if(cmd==='peopleLater'){st.welcome=false;st.settings=false;st.selected=null;return openRow(st.rows[0]?.uid)}
+      if(!d||d.stamp!==session.authors?.byId||d.edits!==session.edits){st.selected=null;return draw()}
+      if(cmd==='peopleReview'){
+        const uid=d.pending.flat().find(x=>x.i===i)?.row.uid,row=st.rows.find(r=>r.uid===uid);
+        return row?writerPanel(row):draw();
+      }
+      if(cmd==='peopleRead'){
+        st.settings=false;st.welcome=false;st.reading=false;st.folded=false;st.query=st.author='';st.starred=false;
+        capture();st.author=p.label;
+        st.listY=0;st.current=p.rows[0].uid;st.reveal=true;return draw();
+      }
+      if(cmd==='peopleChoose'){st.selected=st.selected?null:[];return draw()}
+      if(cmd==='peopleUndo'&&st.undo?.directory===edits.directory&&st.undo)return storeDirectory(st.undo.prev,'변경을 취소했어요.',true);
+      if(cmd==='peopleApart')return storeDirectory({...dir,apart:[...dir.apart,d.pairs[i].key]},'따로 표시할게요.');
+      const make=(member,names=member.names,label=member.label)=>({id:member.id||'g'+((edits.version||0)+1),label,names,deleted:!!member.deleted});
+      const replace=(members,group)=>({...dir,groups:[...dir.groups.filter(g=>!members.some(m=>m.id===g.id)),group]});
+      if(cmd==='peopleDelete'||cmd==='peopleRestore'){
+        const del=!p.deleted;
+        const commit=()=>storeDirectory(replace([p],{...make(p),deleted:del}),del?'목록에서 삭제했어요.':'인물을 복원했어요.');
+        if(!del)return commit();
+        return peoplePopup('인물 목록에서 삭제할까요?','<b>'+esc(p.label)+'</b><p>일기 '+p.rows.length+'편과 작성자 표시는 그대로 남아요. 인물 목록과 추천에서만 빠지며 여기에서 복원할 수 있어요.</p>','삭제',commit);
+      }
+      const merge=cmd==='peopleMerge'||cmd==='peoplePair';
+      if(!merge&&cmd!=='peopleEdit')return;
+      const members=!merge?[p]:cmd==='peoplePair'?[d.pairs[i].a,d.pairs[i].b]:st.selected.map(name=>d.visible.find(x=>x.label===name));
+      if(members.some(x=>!x)||!members.length)return;
+      const first=members[0],keys=new Set(members.flatMap(x=>x.names.map(norm)));
+      const names=Array.from(new Set(members.flatMap(x=>x.names)));
+      const choices=members.map(m=>m.label);
+      const fields='<label>대표 이름<input id=mainName maxlength=60 value="'+esc(first.label)+'"></label>'+
+        (merge?'<p>선택한 이름 '+members.length+'개</p>'+choices.map((n,i)=>B('peoplePick'+i,esc(n))).join('')+
+        '<p>기존 별명도 유지해요. 앞으로 이 이름으로 찾은 일기를 함께 모아요.</p>':
+        '<label>별명과 다른 이름 · 한 줄에 하나씩<textarea id=otherNames rows=3>'+esc(names.slice(1).join('\n'))+'</textarea></label><p>이름을 지우면 해당 이름이 분리돼요. 대표 이름을 바꾸면 이전 이름은 별명으로 남아요.</p>')+
+        '<div class=impact aria-live=polite></div>';
+      let next;
+      peoplePopup(merge?'같은 인물로 묶을까요?':'이름 편집',fields,merge?'같은 인물로 묶기':'변경 저장',()=>{
+        preview();if(next)storeDirectory(next,merge?'이름을 묶었어요.':'이름을 변경했어요.');
+      });
+      const main=get('#mainName'),other=get('#otherNames'),area=get('.impact');
+      if(other&&names.length>1){
+        const split=document.createElement('div');other.closest('label').after(split);
+        names.slice(1).forEach(n=>{
+          const button=document.createElement('button');button.type='button';button.textContent=n+' 분리';
+          button.onclick=()=>{other.value=other.value.split('\n').filter(v=>norm(v)!==norm(n)).join('\n');preview()};
+          split.append(button);
+        });
+      }
+      function preview(){
+        const clean=n=>n.trim().replace(/\s+/g,' '),label=clean(main.value);
+        const values=[label,...(merge?names:[first.label,...other.value.split('\n').map(clean)])];
+        const unique=new Map();
+        for(const n of values)if(n&&!unique.has(norm(n)))unique.set(norm(n),n);
+        next=null;
+        const save=get('[data-a=peopleConfirm]');
+        save.disabled=true;
+        if(/^(미분류|확인 필요)( · |$)/.test(label)){area.textContent='작성자 상태와 다른 이름을 입력해 주세요.';return}
+        if(!label||[...unique.values()].some(n=>n.length>60)){area.textContent='이름은 1~60자로 입력해 주세요.';return}
+        for(const k of unique.keys())if(!keys.has(k)&&d.list.some(x=>x.names.some(n=>norm(n)===k))){
+          area.textContent='이미 있는 이름이에요. 인물 목록에서 두 이름을 선택해 묶거나 삭제한 인물을 복원해 주세요.';return
+        }
+        const updated=replace(members,make(first,[...unique.values()],label)),draft={...edits,directory:updated};
+        const idx=BookList.directory(draft);
+        let changed=0,total=0,held=0;
+        for(const r of st.rows){
+          const result=BookList.resolve(r.card.writer,r.uid,draft,idx);
+          if(norm(result.group)===norm(label)||keys.has(norm(r.author)))total++;
+          if(result.group!==r.author)changed++;
+          if(result.source==='personal'&&keys.has(norm(r.author)))held++;
+        }
+        area.textContent=label+' · 관련 일기 '+total+'편 · 작성자 표시 변경 '+changed+'편'+(held?' · 직접 지정 '+held+'편은 그대로예요.':'');
+        const detached=names.filter(n=>!unique.has(norm(n)));
+        if(detached.length)area.textContent+=' · 분리할 이름 '+detached.join(', ')+'. 원래 단서를 다시 확인하고 모호한 일기는 확인 목록에 남겨요.';
+        next=updated;save.disabled=false;
+      }
+      main.oninput=preview;if(other)other.oninput=preview;
+      get('#peopleDialog').querySelectorAll('[data-a^=peoplePick]').forEach((b,k)=>b.onclick=e=>{e.stopPropagation();main.value=choices[k];preview()});
+      preview();
+    }
+
+
     function rulesPanel(){
       const edits=session.edits||{},rules=edits.authorRules||[];
+      if(!rules.length)return '';
       const items=rules.map(r=>{
         const targets=st.rows.filter(x=>x.card.classification.rule===r.id);
         const count=targets.filter(x=>x.card.classification.source!=='hold').length;
@@ -9071,12 +9329,12 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
           (r.type==='same'?'같은 판정 조건 · 요청 '+esc(r.ask):'같은 인물 · 별명')+
           ' · 처음 선택 '+r.ids.length+'편 · '+(r.until==null?'새 일기에도 적용':'기존 범위만')+'</p>'+
           targets.map(x=>'<p>'+esc(x.date+' '+x.title)+(x.card.classification.source==='hold'?' · 보류':'')+'</p>').join('')+
-          (r.until==null?B('freeze'+r.id,'앞으로 적용 중단'):'')+B('unlink'+r.id,'규칙 해제')+'</details>';
+          (r.until==null?B('freeze'+r.id,'새 일기에는 적용하지 않기'):'')+B('unlink'+r.id,'연결 해제 및 다시 분류')+'</details>';
       });
       return '<h3>이 방의 작성자 규칙</h3><p>해제하면 다른 규칙과 자동 판정으로 다시 분류합니다. 한 편에 직접 지정한 이름은 유지됩니다.</p>'+
         (items.join('')||'<p>등록된 규칙이 없습니다. 일기에서 작성자 이름을 눌러 추가하세요.</p>');
     }
-    function saveWriter(change){
+    function saveWriter(change,onSaved,text='작성자 변경을 저장했습니다.'){
       const s=session;
       if(s.writing||run?.busy||s.stale||!s.catalog)return toast('저장과 갱신을 마친 뒤 다시 시도하세요. 다른 탭에서 변경했다면 새로고침하세요.');
       const edits={...s.edits,version:(s.edits.version||0)+1};
@@ -9095,25 +9353,29 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         }finally{s.writing--;if(s===session)savedStatus()}
         installIndex(s,{catalog:s.catalog,edits});
         if(session!==s)return;
-        commitList(s);repaintAuthors();
+        onSaved?.();commitList(s);repaintAuthors();
         if(normal()&&reader.open){
           if(get('#writerNotice'))dismiss(true);
-          draw();toast('작성자 변경을 저장했습니다.');
+          draw();if(!get('.undo'))toast(text);
         }
       });
     }
     function writerPanel(row){
       const card=row.card,f=card.writer,s=session,edit=s.edits[row.uid]||{},norm=BookList.norm;
       const blocked=new Set([...(s.authors.persona||[]),...(s.authors.ctx?.persona||[]),...(s.extraPersona||[])].map(norm));
-      const candidates=new Map();
+      const candidates=new Map(),idx=BookList.directory(s.edits);
+      for(const g of s.edits.directory?.groups||[])if(g.deleted)for(const n of g.names)blocked.add(norm(n));
       function add(name,group,via){
+        const g=idx.get(norm(name));if(g)name=g.label;
         if(typeof name!=='string'||!name.trim()||name.length>60||blocked.has(norm(name))||candidates.has(norm(name)))return;
         candidates.set(norm(name),{name,group,via});
       }
+      for(const r of s.edits.authorRules||[])if(r.type==='alias'&&blocked.has(norm(r.to)))blocked.add(norm(r.from));
       for(const n of f.auto.names)add(n,0,'자동 후보');
       for(const v of f.valid)add(v.name,0,v.kind==='request'?'요청':'일기 표기');
       for(const x of st.rows)if(x.card.classification.state==='suggested')for(const n of x.card.classification.names)add(n,1,'');
       for(const r of s.edits.authorRules||[]){add(r.to,1,'대표 이름');add(r.from,1,'연결 표기')}
+      for(const p of s.edits.directory?.groups||[])add(p.label,1,'대표 이름');
       for(const p of s.edits.writerPeople||[])add(p.name,1,'이전 지정');
       for(const p of s.cast?.people||[])add(p.name,2,p.conflict?'동명 주의':'');
       const choices=[...candidates.values()];
@@ -9124,42 +9386,51 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         '<div id=writerPick'+(quick?' hidden':'')+'><label>이름 검색 또는 직접 입력<input id=writerName maxlength=60 autocomplete=off placeholder="이름을 입력하세요"></label><div id=names></div></div>'+
         '<div id=writerScope></div><div id=writerNotice role=status></div>'+
         (edit.author?B('resetWriter','직접 지정 해제 → '+esc(restored.group),'','option'):'')+
-        '<div class=writerActions>'+B('cancelWriter','취소')+B('saveWriter','저장','','primary',false,true)+'</div></div>'));
+        '<div class=writerActions>'+B('cancelWriter','취소')+B('saveWriter','이 일기만 변경','','primary',false,true)+'</div></div>'));
       const input=get('#writerName'),area=get('#writerScope'),save=get('[data-a=saveWriter]');
       const stamp=card.writer;
       let type;
       function refresh(mode){
         const q=norm(input.value);
         get('#names').innerHTML=['추천','이 방의 작성자','작품 인물'].map((label,g)=>{
-          const options=choices.map(({name,group,via},i)=>group===g&&norm(name).includes(q)?
+          const options=choices.map(({name,group,via},i)=>group===g&&(norm(name).includes(q)||idx.get(norm(name))?.names.some(n=>norm(n).includes(q)))?
             B('pickWriter'+i,esc(name)+(via?' <small>'+via+'</small>':''),'',q===norm(name)?'picked':''):'').join('');
           if(!options)return '';
           return '<details '+(g<2||q?'open':'')+'><summary>'+label+'</summary>'+options+'</details>';
         }).join('');
         const name=input.value.trim().replace(/\s+/g,' ');save.disabled=!name;
-        area.replaceChildren();
+        if(idx.get(norm(name))?.deleted){save.disabled=true;area.textContent='삭제한 이름이에요. 인물 관리에서 먼저 복원해 주세요.';return}
+        area.replaceChildren();save.textContent='이 일기만 변경';
         if(!name)return;
         type=norm(name)===norm(f.single)||mode==='same'?'same':'alias';
-        area.innerHTML='<strong>'+esc(name)+' · 적용 범위</strong><p>기본은 이 일기만 직접 지정합니다.</p>';
+        area.innerHTML='<strong>'+esc(row.author)+' → '+esc(name)+'</strong><p class=scopeNote>다른 일기는 그대로예요.</p>';
         if(edit.author||!f.single||f.blocked||type==='same'&&!f.condition)return;
+        const more=document.createElement('details');more.innerHTML='<summary>다른 일기도 변경하기</summary>';area.append(more);more.open=!!mode;
+        if(card.classification.source==='directory'){more.insertAdjacentHTML('beforeend','<p>묶인 이름을 함께 바꾸려면 인물 관리에서 대표 이름을 변경해 주세요.</p>');return}
         if(f.condition&&norm(name)!==norm(f.single)){
-          area.insertAdjacentHTML('beforeend','<label>대상 기준 <select id=ruleType><option value=alias>같은 작성자 표기</option><option value=same>같은 요청과 판정 조건만</option></select></label>');
+          more.insertAdjacentHTML('beforeend','<label>대상 기준 <select id=ruleType><option value=alias>같은 작성자 표기</option><option value=same>같은 요청과 판정 조건만</option></select></label>');
           const select=get('#ruleType');select.value=type;select.onchange=()=>refresh(select.value);
         }
         let r;
         try{r=BookList.makeRule(card,name,type,true,false,s.authors.cards,s.edits,s.catalog.serial)}
-        catch(err){area.insertAdjacentHTML('beforeend','<p>'+esc(err.message)+'</p>');return}
+        catch(err){more.insertAdjacentHTML('beforeend','<p>여러 편에 함께 적용할 수 없어요. 이 일기만 변경하거나 인물 관리에서 기존 연결을 확인해 주세요.</p>');return}
         const ids=new Set(r.ids);
-        area.insertAdjacentHTML('beforeend','<label><input id=batchWriter type=checkbox> 이 방의 '+(type==='same'?'같은 조건':esc(f.single)+' 표기')+' 모두 ('+ids.size+'편)</label>'+
+        more.insertAdjacentHTML('beforeend','<label><input id=batchWriter type=checkbox> 이 방의 '+(type==='same'?'같은 조건':esc(f.single)+' 표기')+' 모두 ('+ids.size+'편)</label>'+
           '<details><summary>대상 일기 확인</summary>'+st.rows.filter(x=>ids.has(x.uid)).map(x=>'<p>'+esc(x.date+' '+x.title)+'</p>').join('')+'</details>'+
           '<label><input id=futureWriter type=checkbox> 앞으로 같은 '+(type==='same'?'조건':'표기')+'에도 적용</label><small>범위를 선택하면 인물 관리에서 해제할 수 있는 규칙으로 저장됩니다.</small>');
       }
+      area.addEventListener('change',()=>{
+        const all=get('#batchWriter'),future=get('#futureWriter');if(!all)return;
+        const count=all.checked?area.querySelectorAll('details details p').length:1;
+        save.textContent=count>1?count+'편 변경':future.checked?'변경하고 앞으로도 적용':'이 일기만 변경';
+        area.querySelector('.scopeNote').textContent=(count>1?'이 방에서 '+count+'편을 변경해요.':'다른 일기는 그대로예요.')+(future.checked?' 새 일기에도 적용해요.':'');
+      });
       const pick=()=>{get('#writerPick').hidden=false;get('.question')?.remove()};
       input.oninput=()=>refresh();
       function submit(){
         const name=input.value.trim().replace(/\s+/g,' ');
         if(!name||name.length>60)return;
-        if(card.writer!==stamp||current()?.card!==card)return get('#writerNotice').textContent='판정 결과가 바뀌었습니다. 닫고 다시 열어 주세요.';
+        if(card.writer!==stamp||!s.authors.cards.includes(card))return get('#writerNotice').textContent='판정 결과가 바뀌었습니다. 닫고 다시 열어 주세요.';
         const all=get('#batchWriter')?.checked,future=get('#futureWriter')?.checked;
         try{
           saveWriter(edits=>{
@@ -9214,7 +9485,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       if(run?.busy||session.writing||session.loading)return;
       st.settings=st.skip=false;st.sub=-1;
       if(!session.book&&!run){
-        fillFirst(session);firstCollect();progress();
+        st.welcome=true;fillFirst(session);firstCollect();progress();
         if(!run){draw();progress()}return;
       }
       if(!keys.length){st.settings=true;st.sub=2;draw();return}
@@ -9327,11 +9598,13 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     }
     async function act(a){
       const row=current(),c=row?.card;
+      if(a.startsWith('people'))return peopleAction(a);
       if(a==='writer'&&c)return writerPanel(row);
       if(a.endsWith('Writer')||a.startsWith('pickWriter'))return;
       if(/^(unlink|freeze)\d+$/.test(a)){
         const unlink=a.startsWith('unlink'),id=+a.slice(6);
-        if(!window.confirm(unlink?'규칙을 해제하고 다시 분류할까요? 개별 지정은 유지됩니다.':'기존 적용 범위를 유지하고 새 일기에 적용을 중단할까요?'))return;
+        const count=st.rows.filter(r=>r.card.classification.rule===id).length;
+        if(!window.confirm(unlink?'연결을 해제하고 '+count+'편을 다시 분류할까요? 직접 지정한 이름은 유지됩니다.':'기존 적용 범위를 유지하고 새 일기에 적용을 중단할까요?'))return;
         return saveWriter(edits=>{
           edits.authorRules=edits.authorRules.flatMap(r=>r.id!==id?[r]:unlink?[]:[{...r,until:session.catalog.serial}]);
         });
@@ -9341,7 +9614,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       if(/^s\d+$/.test(a)){
         const r=st.rows[+a.slice(1)];if(r)toggleStar(r);return;
       }
-      if(/^menu\d$/.test(a)){st.sub=+a.slice(4);return draw()}
+      if(/^menu\d$/.test(a)){st.selected=null;st.sub=+a.slice(4);return draw()}
       if(a.startsWith('set:')||a==='default')return tune(a);
       switch(a){
         case 'close':if(safeToLeave())closeReader();return;
@@ -9357,6 +9630,8 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         case 'full':return collect(true);
         case 'stop':return btn('stop').click();
         case 'retry':if(session.error&&eligible(run))return persist();return collect(!run?.baseline);
+        case 'helpList':st.settings=true;st.sub=5;break;
+        case 'retryList':session.authors=null;session.units=session.responses;scheduleAuthors(session);break;
         case 'haltScan':return btn('firstStop').click();
         case 'trialScan':return discover(session);
         case 'cast':if(trial)return toast('테스트에서는 작품 정보를 조회하지 않습니다.');return btn('castOpen').click();
@@ -9411,7 +9686,22 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       else if(e.target.classList.contains('veil'))dismiss();
     });
     app.addEventListener('input',e=>{
-      if(e.target.id==='manual')btn('firstExtra').value=e.target.value;
+      if(e.target.id==='manual'){btn('firstExtra').value=e.target.value;selectionNote()}
+      if(e.target.id==='personSearch'){
+        const key=BookList.norm(e.target.value);
+        for(const el of app.querySelectorAll('[data-person]')){
+          const p=st.directoryView.list[+el.dataset.person];
+          el.hidden=![...p.names,...p.aliases].some(n=>BookList.norm(n).includes(key));
+          if(!el.hidden&&key&&el.closest('details'))el.closest('details').open=true;
+        }
+        get('#peopleEmpty').hidden=!!app.querySelector('[data-person]:not([hidden])');
+      }
+      if(e.target.hasAttribute('data-select')){
+        const name=st.directoryView.list[+e.target.dataset.select].label;
+        if(e.target.checked)st.selected.push(name);else st.selected=st.selected.filter(n=>n!==name);
+        const merge=get('[data-a=peopleMerge]');merge.disabled=st.selected.length<2;merge.textContent='같은 인물로 묶기 ('+st.selected.length+')';
+      }
+
       if(e.target.type==='search'&&!e.isComposing){st.query=e.target.value;search()}
     });
     app.addEventListener('compositionstart',e=>{if(e.target.type==='search')st.composing=true});
