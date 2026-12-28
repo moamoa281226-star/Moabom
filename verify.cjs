@@ -409,4 +409,24 @@ assert.ok(fallback.reader.includes('<p>앞\n**글**\n끝</p>'));
  assert.ok(!code.includes('<s>')&&code.includes('<strong>끝</strong>'));
  assert.ok(typeset('앞\n'+ticks+'<s>글</s>'+ticks+'\n뒤').includes('<code>&lt;s&gt;글&lt;/s&gt;</code>'));
 }
+{
+ const wing='  __|__\n*----O--*   **메모**\n  (날개)';
+ const html=typeset(wing);
+ assert.ok(html.includes('*----O--*')&&html.includes('<strong>메모</strong>'));
+ assert.ok(typeset(wing,'*----O--*').includes('<mark>*----O--*</mark>'));
+ const pair='   /|          /|\n*---A--*  VS  *--B---*\n   ~~~        ~~~';
+ const result=typeset(pair);
+ assert.ok(result.includes('data-layout="pair"'));
+ const ranges=[...result.matchAll(/data-from="(\d+)" data-to="(\d+)"/g)];
+ const parts=ranges.map(([,p,e])=>pair.slice(+p,+e));
+ assert.deepEqual(parts.filter(s=>s.includes('*')||s==='VS'),['*---A--*','VS','*--B---*']);
+ assert.equal(parts.slice().sort().join(''),pair.split(/\s+/).filter(Boolean).sort().join(''));
+ const note='+------------+\n| 오늘의 기록 |\n| 날씨: 맑음 | 기분: 행복 |\n+------------+';
+ assert.ok(typeset(note).includes('frame single notice'));
+ assert.ok(!typeset(note.slice(0,-1)).includes('frame single notice'));
+ assert.ok(!typeset('앞\n'+ticks+'js\n'+note+'\n'+ticks+'\n끝').includes('frame single notice'));
+ const banner='╔════════════════════╗\n║  ★  B L U E   S K Y  ★  ║\n║ 오늘의 하늘은 참 맑다. ║\n╚════════════════════╝';
+ assert.ok(typeset(banner).includes('<span class="spacedWord">B L U E</span>   <span class="spacedWord">S K Y</span>'));
+ assert.ok(typeset(banner,'S K Y').includes('<mark>S K Y</mark>'));
+}
 console.log('Moabom '+version+' OK',files);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.6.3
+// @version      0.6.4
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -260,7 +260,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.6.3', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.6.4', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -2653,7 +2653,7 @@ const DiaryScenes=(()=>{
       for(const a of r.a)if(a.k==='그림'||a.k==='부분 그림')mark(a.p,a.e,'art','그림 획','인접한 그림의 기호 영역',true);
       if(wave.test(t))mark(0,t.length,'art','물결','공백을 사이에 둔 물결 무늬',true);
       if(draw){
-        matches(/\*[-_]{2,}[\p{L}\p{N}()]{1,6}[-_]{2,}\*/gu,'art','그림 획','짧은 중심을 감싸는 좌우 대칭 획',true);
+        matches(/\*[-_]{2,}[\p{L}\p{N}()]{1,6}[-_]{2,}\*/gu,'art','그림 획','짧은 중심 양쪽에 놓인 반복 획',true);
         matches(/\[[^\]\r\n]{1,100}\]/gu,'label','이름표','그림에 붙은 대괄호 문구');
         matches(/[(（][^()（）]*[\p{L}\d]{2}[^()（）]*[)）]/gu,'label','부연','괄호 속 문자 설명');
         matches(/(?<!\S)(?:\*{1,3}|~{2}|_{1,2})[\p{L}][^*~_\n]*[*~_]+(?=\s|$)/gu,'text','서식 문구','공백 뒤의 서식과 문자');
@@ -3225,7 +3225,7 @@ function classify(s){
  if(multi&&/^(?:[\[（(]|[~_\\\/])/u.test(right))continue
  // A short core between matching arms is part of the surrounding
  // drawing. Keep a following, separately spaced caption independent.
- if(/^([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1(?=\s{2,}|$)/u.test(right))continue
+ if(/^([*#_~])[-=─━]{2,}[\p{L}\p{N}]{1,4}[-=─━]{2,}\1(?=\s{2,}|$)/u.test(right))continue
  if(!/^(?:[^\p{L}\p{N}]{0,8})[\p{L}\p{N}]{2}/u.test(right)&&!/^["“][A-Za-z]/u.test(right))continue
  if(/^[\p{Extended_Pictographic}\uFE0F\s]+$/u.test(l)&&!/[★☆]/.test(l))continue
  cut=begin+m.index;tail=cut+m[0].length;gutter=width(m[0]);break
@@ -3236,7 +3236,7 @@ function classify(s){
  let left=trim(part(r,begin,cut)),x=txt(left)
  let border=/^[|│]\s+.{1,28}\s+[|│]$/.test(x)&&[rows[i-1],rows[i+1]].some(o=>o&&/^\s*[|│].*[|│]\s*$/.test(o.t))
  if(code&&!border&&/[\p{L}\p{N}]{2}/u.test(x)&&!/[│┃║█▓▒░]/u.test(x))return
- const arms=/([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1$/u.test(x)
+ const arms=/([*#_~])[-=─━]{2,}[\p{L}\p{N}]{1,4}[-=─━]{2,}\1$/u.test(x)
  if(!geom&&!shape(left)&&!border&&!/^[_]{3,}$/.test(x)&&!(arms&&shape(part(r,begin,begin+x.search(/[*#_~][-=─━]{2,}[\p{L}\p{N}]/u)))))return
  if(!geom&&!code&&/^\s*(?:[-*•]\s+)?[\p{L}]{2}/u.test(x)&&!/^z{2,}\s/i.test(x))return
  if(/^[.:\-–—]+$/.test(x)&&!x.includes('.')||/^[(（][가-힣]+[）)]$/.test(x))return
@@ -3499,7 +3499,7 @@ function classify(s){
  if(r.art){
    const ink=r.a.filter(a=>a.k==='그림');
    r.a=r.a.filter(a=>!(a.k==='강조 기호'&&ink.some(b=>a.p>=b.p&&a.e<=b.e)&&
-      /^([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1$/u.test(t.slice(a.p,a.e))));
+      /^([*#_~])[-=─━]{2,}[\p{L}\p{N}]{1,4}[-=─━]{2,}\1$/u.test(t.slice(a.p,a.e))));
  }
  r.k=[...new Set(r.a.map(a=>a.k))]
  }
@@ -6116,6 +6116,7 @@ const DiaryTypeset=(()=>{
       const outer=g.paired&&label?.[key]>=g.start&&content.at(-1)?.[key]<=g.end&&
         (generic||retained||/일기|diary|journal/i.test(g.info));
       const fenceInfo={source:key==='source'?'원응답':'본문',start:g.start,end:g.end,
+        openText:!g.paired&&generic&&g.start===0&&key==='source'&&rows[0]?.source===g.inside,
         paired:g.paired,mode:outer?'outer':'code',state:g.paired?'확정':'보류',
         why:outer?'본문 전체를 감싸는 바깥 서식':g.paired?'유효한 시작과 끝을 확인':'닫는 기호 미확인 · 원형 보호'};
       for(;cursor<rows.length&&rows[cursor][key]<=g.end;cursor++){
@@ -6157,7 +6158,7 @@ const DiaryTypeset=(()=>{
       const v=t.slice(p,e);
       // A drawing may start with a list marker or contain two apparent
       // emphasis delimiters. Isolate its range, leaving real prose editable.
-      const arms=/([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1/u.test(v);
+      const arms=/([*#_~])[-=─━]{2,}[\p{L}\p{N}]{1,4}[-=─━]{2,}\1/u.test(v);
       const marks=/^[ \t]*(?:[-+*]|#{1,6}|\d{1,9}[.)])[ \t]+(?=\S)/.test(v);
       const lineArt=!/[\p{L}\p{N}]{2}/u.test(v)&&!rule.test(v.trim())&&
         /[\\\/()·★☆*~|^_]/u.test(v)&&!/^(\*{1,3}|_{1,3}|~~)\S+\1$/u.test(v);
@@ -6179,9 +6180,9 @@ const DiaryTypeset=(()=>{
       if(!/[\p{L}\p{N}]{2}/u.test(m[0])&&/[*_~^<>;ಠ]/.test(m[0]))keep(m.index,m.index+m[0].length);
     }
     for(const m of t.matchAll(/\\[*_~\x60]|[*_~]{4,}/g))keep(m.index,m.index+m[0].length);
+    // Apply confirmed geometry directly, including unequal stroke lengths.
+    // Text, labels and tentative regions still take the normal inline path.
     for(const {p,e} of r.sceneInk||[]){
-      const s=t.slice(p,e);
-      if(!/([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1|[\\\/_~]{4,}/u.test(s))continue;
       if(!r.guards?.some(a=>a.p<=p&&a.e>=e))guard(p,e,'장면의 확정 그림 조각');
     }
     if(r.table||r.decor)keep(0,t.length);
@@ -6244,8 +6245,19 @@ const DiaryTypeset=(()=>{
           events.push({p:p+m.index,e:p+m.index+1,html:''});
         }
         events.push({p:e,e,html:'</s>'});
-      }else if(s.length<=8&&!/[\[░▒▓]/.test(t[p-1]||'')&&!/[\]░▒▓]/.test(t[e]||'')){
-        events.push({p,e:p,html:'<span class="inkRun">'},{p:e,e,html:'</span>'});
+      }else if(s.length<=32&&!/[\[░▒▓]/.test(t[p-1]||'')&&!/[\]░▒▓]/.test(t[e]||'')){
+        const close=e===t.length-1&&/[\])）】」]/u.test(t[e])?e+1:e;
+        events.push({p,e:p,html:'<span class="inkRun">'},{p:close,e:close,html:'</span>'});
+      }
+    }
+    // Keep the last grapheme with its closing punctuation. Do not cross
+    // any open/close events or overwrite an existing source range.
+    if(t.length>=16&&!r.table&&!r.decor&&!r.drawing){
+      const tail=t.match(/(?:\([ \t]*[^\p{L}\p{N}()]{1,8}[ \t]+[)]|(?:\p{Extended_Pictographic}\uFE0F?|[\p{L}\p{N}][)]?)[ \t]{1,3}[\])）】」])[.!?]?$/u);
+      if(tail&&tail.index>=r.begin&&!events.some(a=>a.e>=tail.index)&&
+         !r.fragments.some(a=>a.e>tail.index)&&
+         !/[\u200d\uFE0F\p{M}]/u.test(t[tail.index-1]||'')){
+        events.push({p:tail.index,e:tail.index,tail:true,html:'<span class="endPair">'},{p:t.length,e:t.length,tail:true,html:'</span>'});
       }
     }
     let end=r.begin;
@@ -6259,7 +6271,7 @@ const DiaryTypeset=(()=>{
   const cell=(r,p,e)=>{
     const t=r.t.slice(p,e),a=r.a.filter(x=>x.p>=p&&x.e<=e)
       .map(x=>({...x,p:x.p-p,e:x.e-p}));
-    const local=range=>range?.filter(x=>x.p>=p&&x.e<=e).map(x=>({p:x.p-p,e:x.e-p}));
+    const local=range=>range?.filter(x=>x.p<e&&x.e>p).map(x=>({p:Math.max(0,x.p-p),e:Math.min(e,x.e)-p}));
     const c={t,a,art:local(r.art)||[],sceneInk:local(r.sceneInk),fragments:[],begin:0};
     protect(c);
     const list=t.match(/^([ \u3000]*)(?:([-+*•▪●]|\d{1,9}[.)]) +)?(\[[ xXvV✓✔✗☑]\]|[☐☑☒□])(?: +|$)/)||
@@ -6280,7 +6292,22 @@ const DiaryTypeset=(()=>{
 
   function showCell(r,c,show,esc){
     const x=r.x+c.p;
+    // A run of spaced capitals uses wider gaps between words. Keep the
+    // original spaces searchable even when a whole word moves down.
+    if(r.flow?.title&&!c.begin&&!c.marker&&!c.events.length&&!r.flow.literal){
+      const text=r.t.slice(c.p,c.e);
+      if(/[A-Z](?: [A-Z]){3}/.test(text)&&/ {2,}/.test(text)){
+        let from=0,out='';
+        for(const m of text.matchAll(/(?:^| {2,})([A-Z](?: [A-Z.'])*)(?= {2,}|$)/g)){
+          const end=m.index+m[0].length,start=end-m[1].length;
+          out+=show(x+from,x+start)+'<span class="spacedWord">'+show(x+start,x+end)+'</span>';
+          from=end;
+        }
+        if(from)return out+show(x+from,r.x+c.e);
+      }
+    }
     let p=c.begin,s=show(x,x+p,true);
+
     if(c.marker)s='<span class="marker">'+esc(c.pad)+(s||c.marker)+'</span><span>';
     for(const a of c.events){
       check(a.p>=p&&a.e<=c.e-c.p);
@@ -6765,13 +6792,15 @@ const DiaryTypeset=(()=>{
       }else html+=' ';
       const events=r.events.slice();
       function wrap(span,cls,style=''){
-        if(!span||span.p<r.begin||events.some(a=>a.p<span.e&&a.e>span.p||
-           a.e===a.p&&a.p>=span.p&&a.p<=span.e&&!(a.p===span.p&&a.html==='</span>')))return;
+        if(!span||span.p<r.begin||events.some(a=>!(a.tail&&span.e===t.length&&a.p>span.p)&&(a.p<span.e&&a.e>span.p||
+           a.e===a.p&&a.p>=span.p&&a.p<=span.e&&!(a.p===span.p&&a.html==='</span>'))))return;
         events.push({p:span.p,e:span.p,html:'<span class="'+cls+'"'+style+'>'},{p:span.e,e:span.e,html:'</span>'});
       }
       if(p.key&&p.meter)wrap({p:p.key.p,e:p.meter.p},'keyName stateLabel');
       else wrap(p.key,'keyName');
-      wrap(p.aside,'echoAside');
+      const aside=p.aside;
+      const joined=aside&&events.some(a=>a.tail&&a.p>aside.p&&a.p<aside.e);
+      wrap(joined?{...aside,e:t.length}:aside,'echoAside');
       if(p.meter)wrap(p.meter,'stateTrack',' style="--ticks:'+(p.meter.e-p.meter.p)+'"');
       const begin=Math.min(Math.max(r.begin,p.pad),r.events[0]?.p??t.length);
       const gap=show(x,x+begin,true);
@@ -6883,6 +6912,82 @@ const DiaryTypeset=(()=>{
       i=j;
     }
   }
+  // Conservative fallback after grids, illustrated panels and plain frames.
+  // Rebuild only closed single-column notices. In an unclosed outer text
+  // fence the inner text stays literal, even when it resembles markup.
+  function notices(rows){
+    const edges={'╔':'═╗║╠╣╚╝','┌':'─┐│├┤└┘','┏':'━┓┃┣┫┗┛','╭':'─╮│├┤╰╯','+':'-+|++++'};
+    for(let i=0;i+2<rows.length;i++){
+      const first=rows[i],top=first.t.trim();
+      if(first.flow||first.grid||first.depth||first.boundary||first.divider||first.prefix)continue;
+      const literal=!!first.code;
+      if(literal&&!first.fenceInfo?.openText)continue;
+      const emblem=top.match(/^(\p{Extended_Pictographic}\uFE0F?)([═─━]{8,})\1$/u);
+      const spec=emblem?'═╗║╠╣╚╝':edges[top[0]];
+      if(!spec)continue;
+      const [rail,right,side,leftCut,rightCut,bl,br]=spec;
+      if(!emblem&&(top.length<10||top!==top[0]+rail.repeat(top.length-2)+right))continue;
+      const bottom=emblem?top:bl+rail.repeat(top.length-2)+br;
+      const mid=leftCut+rail.repeat(top.length-2)+rightCut;
+      const parts=[null];
+      let j=i+1,letters=0,numbered=0,hasArrow=false;
+      for(;j<=i+72&&j<rows.length;j++){
+        const row=rows[j],t=row.t,s=t.trim();
+        if(row.flow||row.grid||row.depth||row.boundary||row.divider||row.prefix||
+          !!row.code!==literal||literal&&first.fenceInfo!==row.fenceInfo)break;
+        if(s===bottom){
+          if(letters<10||parts.length<3||hasArrow&&numbered<2)break;
+          parts.push(null);
+          for(let n=i;n<=j;n++){
+            const a=rows[n],c=parts[n-i];
+            const f=a.flow={type:'box',frame:emblem?'╔':top[0],first:i,last:j,notice:true,literal};
+            if(c)f.content=literal?{...c,begin:0,events:[]}:cell(a,c.p,c.e);
+            else if(emblem&&(n===i||n===j)){
+              const p=a.t.indexOf(emblem[1]),e=a.t.lastIndexOf(emblem[1]);
+              f.corners=[{p,e:p+emblem[1].length},{p:e,e:e+emblem[1].length}];
+            }
+            delete a.hold;
+          }
+          i=j;break;
+        }
+        if(s===mid){parts.push(null);continue}
+        if(!s.startsWith(side)||!s.endsWith(side)||s.length<2)break;
+        const inner=s.slice(1,-1),label=inner.trim(),p=t.indexOf(side)+1+inner.length-inner.trimStart().length;
+        // A pair of labelled values separated by a single pipe is prose.
+        // Exclude tables, shapes, nested boxes and diagram connectors.
+        const columns=label.split('|');
+        if(columns.length>1&&(columns.length!==2||!columns.every(c=>/^\s*[\p{L} ._-]{2,24}[:：]\s*\S/u.test(c))))break;
+        if(/[\u2500-\u259f\u2800-\u28ff\t\x60\\]|<-|->|={2,}|[-_*]{4,}|[ ]{4,}\S/u.test(label))break;
+        if(/[←→↔↑↓↗↘↙↖]/u.test(label))hasArrow=true;
+        if(/^\d+[.)]\s/.test(label))numbered++;
+        if(label&&!/\p{L}{2}/u.test(label)&&!/\d\.\s+\p{L}/u.test(label))break;
+        letters+=(label.match(/\p{L}/gu)||[]).length;
+        parts.push({p,e:p+label.length});
+      }
+    }
+    // Hanging paragraphs in numbered information cards. Keep each source
+    // row addressable, and never join across a rail, item or language pair.
+    for(let i=0;i<rows.length;i++){
+      const f=rows[i].flow;
+      if(!f||f.type!=='box'||!f.content||f.inside||f.content.marker)continue;
+      const value=r=>r.t.slice(r.flow.content.p,r.flow.content.e).trim();
+      if(!/^#\d+\s+\p{L}/u.test(value(rows[i])))continue;
+      let j=i+1;
+      for(;j<f.last;j++){
+        const r=rows[j],c=r.flow?.content;
+        if(!c||c.marker||r.flow.inside||!value(r)||/^(?:#|\d+[.)]\s|[-*•]\s)/u.test(value(r)))break;
+      }
+      if(j-i<3)continue;
+      for(let k=i;k<j;k++){
+        const row=rows[k],c=row.flow.content;
+        c.p+=row.t.slice(c.p,c.e).length-row.t.slice(c.p,c.e).trimStart().length;
+        if(!row.flow.literal)row.flow.content=cell(row,c.p,c.e);
+        row.flow.paragraph=k===i||/^[（(]/u.test(value(row))?'start':'continued';
+      }
+      i=j-1;
+    }
+  }
+
   function compose(rows,v){
     panels(rows);
     const frames={'╔':'═╗║╠╣╚╝','┌':'─┐│├┤└┘','┏':'━┓┃┣┫┗┛','╭':'─╮│├┤╰╯'};
@@ -7029,6 +7134,176 @@ const DiaryTypeset=(()=>{
       for(const [k,part] of parts.entries())block[k].flow={type:'figure',first,last,dir,linked:!!ref,...part};
     }
   }
+  // Each lane owns a disjoint set of source fragments. Only replace a
+  // complete block, after checking every non-blank code unit at its boundary.
+  function arrangeScenes(rows,v){
+    const artwork=p=>['art','emoji','face'].includes(p.kind);
+    const title=p=>p.kind==='text'||p.kind==='label';
+    for(const s of v.scenes||[]){
+      if(s.state!=='confirmed'||s.last<=s.first||s.last-s.first>24||s.parts.length>320)continue;
+      let {first,last}=s;
+      const items=s.parts.filter(p=>p.kind!=='space');
+      const rowOf=p=>rows[p.i],raw=p=>rowOf(p).t.slice(p.p,p.e);
+      const marks=items.filter(p=>p.kind==='operator'||p.kind==='line');
+      const vertical=marks.filter(p=>p.role==='세로 연결');
+      const cable=marks.find(p=>p.role==='연결선');
+      const groups=[...new Set(items.filter(artwork).map(p=>p.group))];
+      const branch=vertical.length&&first>0&&/^\s*│\s+│\s*$/.test(rows[first].t)&&
+        /[<←]─{2,}.+─{2,}[>→]/u.test(rows[first-1].t);
+      if(branch)first--;
+      if(!marks.length&&groups.length<3)continue;
+      const set=rows.slice(first,last+1);
+      if(set.some(r=>r.grid||r.sceneLayout||r.code||r.boundary||r.depth||r.divider||r.sectionTitle||r.openFrame||r.closeFrame||
+        r.kind==='heading'||r.kind==='item'||r.flow?.type==='box'||[r.flow,r.prose].some(f=>f&&(f.first<first||f.last>last))))continue;
+      const plan=set.map(()=>[]);
+      let type='',why='';
+      const add=(i,p,e,group,role,pad=0)=>{
+        if(e<p||p<0||e>rows[i].t.length)return;
+        const r=rows[i],part=role==='label'?cell(r,p,e):{p,e};
+        plan[i-first].push({...part,i,group,role,pad});
+      };
+      function note(i,p,e,group){
+        const text=rows[i].t.slice(p,e);
+        if(text.trim())add(i,p+text.length-text.trimStart().length,p+text.trimEnd().length,group,'label');
+      }
+      if(branch){
+        type='diagram';why='여러 대상에 걸친 분기와 방향을 한 그림으로 유지';
+        const margin=Math.min(...set.map(r=>r.t.match(/^ */)[0].length));
+        const head=set[0].t.match(/^(\s*\[[^\]]+\][^─<←]*?)([<←]─{2,})([^─]+)(─{2,}[>→])([^─]*\[[^\]]+\]\s*)$/u);
+        // Two converging elbows can share one scale while the endpoints
+        // and the annotation below the shared stem use the reader's size.
+        if(head&&set.length===5&&/^\s*└─+►.+◄─+┘\s*$/u.test(set[2].t)&&
+          /^\s*│\s*$/u.test(set[3].t)&&/^\s*["“].*["”]/u.test(set[4].t)){
+          type='fork';why='양쪽 이름과 대화 설명은 별도 줄바꿈 · 합류하는 두 꺾은선과 가운데 대상은 원형 보존';
+          let p=0;
+          for(let j=1;j<=5;j++){
+            const e=p+head[j].length;
+            if(j%2)note(first,p,e,j);else add(first,p,e,j,'sign');
+            p=e;
+          }
+          const inset=Math.min(...set.slice(1,4).map(r=>r.t.match(/^ */)[0].length));
+          for(let i=1;i<=3;i++)add(first+i,inset,set[i].t.trimEnd().length,6,'ink');
+          note(last,0,set[4].t.length,7);
+        }else for(const [k,r] of set.entries())add(first+k,margin,r.t.trimEnd().length,0,'ink');
+      }else if(cable){
+        // Two nested, closed panels bridged by one horizontal stroke. Reject
+        // broken frames, extra terminals and text outside the outer rails.
+        if(marks.length!==1||!s.links.some(l=>l.from===cable.id&&l.kind==='연결')||
+          !s.links.some(l=>l.to===cable.id&&l.kind==='연결')||
+          s.links.filter(l=>l.kind==='상하 테두리').length!==3)continue;
+        const top=rows[first].t.trim();
+        if(!/^\+[-=]+\+$/.test(top)||rows[last].t.trim()!==top)continue;
+        let opened=false,closed=false,valid=true;
+        add(first,0,0,0,'rail');add(last,0,0,0,'rail');
+        for(let i=first+1;i<last;i++){
+          const t=rows[i].t,body=t.trim(),p=t.indexOf('|')+1,e=t.lastIndexOf('|');
+          if(!/^\|[^|]*\|$/.test(body)){valid=false;break}
+          if(!opened&&/^┌─+┐\s+┌─+┐$/.test(t.slice(p,e).trim())){add(i,p,p,0,'rail');opened=true;continue}
+          if(opened&&!closed&&/^└─+┘\s+└─+┘$/.test(t.slice(p,e).trim())){add(i,p,p,0,'rail');closed=true;continue}
+          if(!opened||closed){
+            if(closed&&t.slice(p,e).trim()){valid=false;break}
+            if(t.slice(p,e).trim())note(i,p,e,0);
+            else add(i,p,p,0,'rail');
+            continue;
+          }
+          const walls=[...t.matchAll(/[│├┤]/gu)].map(m=>m.index);
+          if(walls.length!==4){valid=false;break}
+          const [a,b,c,d]=walls;
+          note(i,a+1,b,1);
+          if(i===cable.i)add(i,cable.p,cable.e,2,'sign');
+          else note(i,b+1,c,2);
+          note(i,c+1,d,3);
+        }
+        if(!valid||!closed||![1,3].every(g=>plan.some(row=>row.some(a=>a.group===g))))continue;
+        type='wired';why='닫힌 두 틀과 양 끝이 확인된 선 · 연결 문구를 선과 함께 배치';
+      }else if(vertical.length){
+        // A downwards chain may contain one two-way exchange. A corner
+        // or unpaired branch must not be flattened into a sequence.
+        if(!vertical.some(p=>p.direction==='down')||vertical.some(p=>p.direction&&p.direction!=='down')||
+          marks.filter(p=>p.direction==='both').length>1||items.some(p=>p.kind==='frame'))continue;
+        let valid=true,before=0;
+        for(let i=first;i<=last;i++){
+          const t=rows[i].t,stem=vertical.find(a=>a.i===i);
+          const pair=marks.find(a=>a.i===i&&a.direction==='both');
+          if(stem){
+            if(t.slice(0,stem.p).trim()||i===first||i===last){valid=false;break}
+            add(i,stem.p,stem.e,before,'stem');
+            note(i,stem.e,t.length,before);
+          }else if(pair){
+            if(!t.slice(0,pair.p).trim()||!t.slice(pair.e).trim()){valid=false;break}
+            note(i,0,pair.p,1);add(i,pair.p,pair.e,2,'sign');note(i,pair.e,t.length,3);before=4;
+          }else note(i,0,t.length,before);
+        }
+        if(!valid)continue;
+        type='chain';why='세로 흐름을 유지하고 양방향 기호를 대화 상대 사이에 배치';
+      }else{
+        if(items.some(p=>p.kind==='frame')||groups.length<2||groups.length>6||groups.includes(null))continue;
+        const links=marks.filter(m=>m.kind==='line');
+        const ops=marks.filter(m=>m.kind==='operator');
+        const signs=new Map();
+        let order=[];
+        if(ops.length&&!links.length){
+          if(ops.length>2||ops.some(p=>p.i!==ops[0].i))continue;
+          for(const op of ops){
+            const edges=s.links.filter(l=>l.kind==='연산·비교'&&l.state==='confirmed');
+            const a=s.parts[edges.find(l=>l.to===op.id)?.from],b=s.parts[edges.find(l=>l.from===op.id)?.to];
+            if(!a||!b||!artwork(a)||!artwork(b)||a.group===b.group||order.length&&order.at(-1)!==a.group)break;
+            if(!order.length)order.push(a.group);
+            const n=order.length;
+            order.push(null,b.group);signs.set(op.id,n);
+            for(const l of s.links)if(l.from===op.id&&l.kind==='양끝 장식')signs.set(l.to,n);
+          }
+          if(order.length!==2*ops.length+1)continue;
+          type=ops.length===1?'pair':'equation';why='연산·비교 양끝의 그림과 각 문구를 묶고 원래 순서를 유지';
+        }else if(links.length===1&&!ops.length){
+          const arrow=links[0];
+          if(!['left','right','both'].includes(arrow.direction))continue;
+          const ends=s.links.filter(l=>l.kind.endsWith('방향 연결')&&l.state==='confirmed'&&(l.to===arrow.id||l.from===arrow.id))
+            .map(l=>s.parts[l.from===arrow.id?l.to:l.from]).sort((a,b)=>a.p-b.p);
+          if(ends.length!==2||!ends.every(artwork)||ends[0].group===ends[1].group)continue;
+          order=[ends[0].group,null,ends[1].group];signs.set(arrow.id,1);
+          for(const link of s.links)if(link.to===arrow.id&&link.kind==='연결 표식')signs.set(link.from,1);
+          type='route';why='양끝이 확인된 화살표와 위쪽 표식을 두 그림 사이에 유지';
+        }else if(!marks.length&&groups.length>=3){
+          const heads=items.filter(a=>artwork(a)&&a.i===first);
+          order=[...new Set(heads.map(p=>p.group))];
+          if(order.length!==groups.length||!order.every(g=>items.some(a=>a.group===g&&artwork(a)&&a.i>first)))continue;
+          type='landscape';why='여러 행의 독립된 그림 열을 왼쪽부터 연결하고 각 열의 문구를 아래로 분리';
+        }else continue;
+        if(new Set(order.filter(a=>a!=null)).size!==order.filter(a=>a!=null).length)continue;
+        const lane=p=>signs.get(p.id)??(p.group==null?-1:order.indexOf(p.group));
+        if(items.some(a=>lane(a)<0)||items.some((a,j)=>j&&a.i===items[j-1].i&&lane(a)<lane(items[j-1])))continue;
+        for(let n=0;n<order.length;n++){
+          const pieces=items.filter(a=>lane(a)===n),symbol=order[n]===null;
+          const base=Math.min(...pieces.filter(artwork).map(p=>p.left));
+          for(let i=first;i<=last;i++){
+            const parts=pieces.filter(p=>p.i===i);if(!parts.length)continue;
+            if(symbol){add(i,parts[0].p,parts.at(-1).e,n,parts.some(p=>p.kind==='line')?'arrow':'sign');continue}
+            const drawing=parts.filter(artwork),labels=parts.filter(title);
+            if(drawing.length)add(i,drawing[0].p,drawing.at(-1).e,n,'ink',drawing[0].left-base);
+            if(labels.length)add(i,labels[0].p,labels.at(-1).e,n,'label');
+          }
+        }
+      }
+      if(!type)continue;
+      const skip=type==='wired'?/^[\s|+┌─┐└┘├┤│=-]*$/u:/^\s*$/u;
+      const valid=plan.every((parts,k)=>{
+        const r=set[k];
+        if(!parts.length)return false;
+        let end=0;
+        for(const a of parts.sort((a,b)=>a.p-b.p)){
+          if(a.p<end||!skip.test(r.t.slice(end,a.p)))return false;
+          end=a.e;
+        }
+        return skip.test(r.t.slice(end));
+      });
+      if(!valid)continue;
+      set.forEach((r,k)=>{
+        delete r.prose;delete r.flow;delete r.hold;r.events=[];
+        r.sceneLayout={first,last,type,parts:plan[k],why};
+      });
+    }
+  }
   function plan(card,text){
     const key=card?.piece;
     if(key&&plans.has(key)&&key.body===text)return plans.get(key);
@@ -7050,7 +7325,7 @@ const DiaryTypeset=(()=>{
     }
     const original=project(card,text,rows);
     for(const scene of v.scenes||[])for(const a of scene.parts){
-      if(a.protect&&a.kind==='art'&&a.state==='confirmed')
+      if(a.protect&&['art','face','emoji'].includes(a.kind)&&a.state==='confirmed')
         (rows[a.i].sceneInk??=[]).push(a);
     }
     if(original.length)applyFences(rows,original,'source');
@@ -7105,8 +7380,10 @@ const DiaryTypeset=(()=>{
     grids(rows,v);
     editorial(rows,v);
     compose(rows,v);
+    notices(rows);
     finishGroups(rows);
     editProse(rows,v);
+    arrangeScenes(rows,v);
     for(const r of rows){
       if(r.code){
         const arrowNote=/^\s*[─━-]{2,}>[ \t]+[^│|┃║]*\p{L}{2}[^│|┃║]*$/u.test(r.t)&&
@@ -7160,6 +7437,45 @@ const DiaryTypeset=(()=>{
     }
     const literal=(first,last)=>'<div class="literal'+(rows[first].gap?' spaced':'')+'">'+
       rows.slice(first,last+1).map(r=>'<div data-at="'+r.x+'">'+show(r.x,r.x+r.t.length)+'</div>').join('')+'</div>';
+    function sceneHTML({first,last,type}){
+      if(hiddenMatch(first,last,r=>r.sceneLayout.parts))return literal(first,last);
+      const set=rows.slice(first,last+1),all=set.flatMap(r=>r.sceneLayout.parts);
+      const fragment=a=>{
+        const r=rows[a.i],{p,e,role}=a;
+        const cls=role==='ink'?'sceneStroke':role==='label'?'sceneLabel':role==='rail'?'sceneRail':'sceneSign '+role;
+        const style=a.pad?' style="padding-inline-start:'+a.pad+'ch"':'';
+        return '<div data-at="'+r.x+'" data-from="'+(r.x+p)+'" data-to="'+(r.x+e)+'" class="'+cls+'"'+style+'>'+
+          (role==='label'?showCell(r,a,show,esc):show(r.x+p,r.x+e))+'</div>';
+      };
+      const collect=parts=>parts.map(fragment).join('');
+      const lane=n=>{
+        const parts=all.filter(a=>a.group===n);
+        const ink=parts.filter(a=>a.role==='ink'),labels=parts.filter(a=>a.role==='label');
+        // Preserve a label above the short underline it belongs to.
+        const bottom=ink.at(-1);
+        const rule=type==='landscape'&&labels.length&&bottom&&labels.at(-1).i===bottom.i-1&&
+          /^[=─_-]{3,}$/.test(rows[bottom.i].t.slice(bottom.p,bottom.e))?fragment(ink.pop()):'';
+        const sign=parts.filter(a=>a.role==='sign'||a.role==='arrow');
+        if(sign.length)return '<div class="sceneBridge">'+collect(sign)+collect(labels)+'</div>';
+        return '<div class="sceneUnit">'+(ink.length?'<div class="sceneGlyph">'+collect(ink)+'</div>':'')+
+          (labels.length?'<div class="sceneNotes">'+collect(labels)+rule+'</div>':'')+'</div>';
+      };
+      let body='';
+      if(type==='fork'){
+        body='<div class="sceneFork">'+collect(all.filter(a=>a.group<=5))+'</div>'+lane(6)+lane(7);
+      }else if(type==='wired'){
+        body='<div class="sceneHeading">'+collect(all.filter(a=>!a.group&&a.i<last-1))+'</div>'+
+          '<div class="scenePair">'+lane(1)+lane(2)+lane(3)+'</div>'+collect(all.filter(a=>!a.group&&a.i>=last-1));
+      }else if(type==='chain'){
+        for(const row of set){
+          const parts=row.sceneLayout.parts;
+          if(parts.some(a=>a.role==='sign'))body+='<div class="scenePair">'+lane(1)+lane(2)+lane(3)+'</div>';
+          else if(parts[0].role==='stem')body+='<div class="sceneStem">'+collect(parts)+'</div>';
+          else body+='<div class="sceneStep">'+collect(parts)+'</div>';
+        }
+      }else body=Array.from(new Set(all.map(a=>a.group))).sort((a,b)=>a-b).map(lane).join('');
+      return '<div class="rScene '+type+(set[0].gap?' spaced':'')+'" data-layout="'+type+'">'+body+'</div>';
+    }
     function figureHTML(set,gap){
       const {dir,linked,caption,diagram}=set[0].flow;
       let ink='',copy='';
@@ -7181,14 +7497,26 @@ const DiaryTypeset=(()=>{
       const gap=set[0].gap?' spaced':'';
       if(type==='figure')return figureHTML(set,gap);
       const depth=set[0].depth,quote=depth?' quoted':'';
-      let out='<div style="--depth:'+Math.min(3,depth)+'" class="frame '+frameStyle(frame)+gap+quote+'">';
+      let out='<div style="--depth:'+Math.min(3,depth)+'" class="frame '+frameStyle(frame)+gap+quote+(set[0].flow.notice?' notice':'')+(set[0].flow.literal?' codeNotice':'')+'">';
       for(let i=first;i<=last;i++){
         const r=rows[i],{inside,content:c,center,title}=r.flow;
         if(inside){
           out+=figureHTML(rows.slice(i,inside.last+1),'');i=inside.last;continue;
         }
         const at=' data-at="'+r.x+'"';
+        if(r.flow.corners){
+          const [a,b]=r.flow.corners;
+          out+='<div'+at+' class="capRail">'+show(r.x+a.p,r.x+a.e)+'<span></span>'+show(r.x+b.p,r.x+b.e)+'</div>';
+          continue;
+        }
         if(!c){out+='<div'+at+' class="rail"></div>';continue}
+        if(r.flow.paragraph){
+          if(r.flow.paragraph==='start')out+='<div class="words noticeText">';
+          out+='<span'+at+' data-from="'+(r.x+c.p)+'" data-to="'+(r.x+c.e)+'" class="noticeLine">'+showCell(r,c,show,esc)+'</span>';
+          if(rows[i+1]?.flow?.paragraph==='continued')out+=' ';
+          else out+='</div>';
+          continue;
+        }
         out+='<div'+at+' data-from="'+(r.x+c.p)+'" data-to="'+(r.x+c.e)+'" class="words'+
           (c.marker?' item':'')+(center?' centered':'')+(title?' boxTitle':'')+'">'+showCell(r,c,show,esc)+'</div>';
       }
@@ -7198,6 +7526,7 @@ const DiaryTypeset=(()=>{
     let out='';
     for(let i=0;i<rows.length;i++){
       const r=rows[i],g=r.grid;
+      if(r.sceneLayout){out+=sceneHTML(r.sceneLayout);i=r.sceneLayout.last;continue}
       if(g){
         out+=hiddenMatch(i,g.last,row=>row.grid.parts)?literal(i,g.last):renderGrid(rows,g,show,esc);
         i=g.last;continue;
@@ -7276,9 +7605,12 @@ const DiaryTypeset=(()=>{
       if(r.flow?.diagram)applied.push('도식 원형 유지');
       if(r.flow?.inside)applied.push('상자 안 그림과 글');
       if(r.flow?.title)applied.push('상자 제목');
+      if(r.flow?.notice)applied.push(r.flow.literal?'외부 코드 안의 닫힌 틀 · 글자 그대로':'정보 상자');
+      if(r.flow?.paragraph)applied.push(r.flow.paragraph==='start'?'항목 문단':'앞줄과 연결');
       if(r.wrapped)applied.push('바깥 코드 정리');
       if(r.removedQuote)applied.push('분리 시 인용 기호 제거');
       else if(r.prefix&&r.prefix.split('>').length-1>r.depth&&r.begin)applied.push('바깥 인용 정리');
+      if(r.sceneLayout)applied.splice(0,applied.length,'복합 장면',r.sceneLayout.why);
       return {r,local:v.rows[i],links:links[i],source,applied};
     });
   }
@@ -7507,7 +7839,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.6.3',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.6.4',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8557,6 +8889,189 @@ const DiaryTypeset=(()=>{
   }
 
   // View state belongs to this developer session, never to the reading bookmark.
+  // The loupe is a sibling dialog in the outer shadow. It survives shelf
+  // rerenders but never changes the saved bookmark or the user's font size.
+  let activeZoom;
+  function connectZoom(prose,body,query=''){
+    if(!prose||!body||prose.querySelector('.zoomOpen'))return;
+    const blocks=Array.from(prose.children),ranges=new WeakMap();
+    const compound='.rScene,.figure,.frame,.rGrid,.literal';
+    const lineEnd=at=>{const br=body.indexOf('\n',at);return br<0?body.length:br-(body[br-1]==='\r'?1:0)};
+    for(let i=0;i<blocks.length;i++){
+      const first=blocks[i],mode=first.matches(compound)?'block':
+        first.matches('.code')?'code':first.matches('.art,.fixed')?'art':'';
+      if(!mode||mode!=='block'&&!first.textContent.trim())continue;
+      const points=mode==='block'?[...first.querySelectorAll('[data-at]')]:[first];
+      // Flat code or art runs can contain successive independent frames.
+      // Bound a frame by its own rail, without opening the entire diary.
+      if(mode!=='block'){
+        const rail=/^\s*[┌╔┏╭][─═━]/,close=/^\s*[└╚┗╰][─═━]/;
+        const sel=mode==='code'?'.code':'.art,.fixed';
+        const framed=rail.test(first.textContent);
+        while(i+1<blocks.length){
+          const n=blocks[i+1];
+          if(!n.matches(sel)||n.classList.contains('spaced')||!n.textContent.trim()||
+            rail.test(n.textContent)||framed&&close.test(blocks[i].textContent))break;
+          points.push(n);i++;
+        }
+        if(points.length===1&&first.textContent.length<18)continue;
+      }
+      let from=Infinity,at=-1;
+      for(const p of points){
+        const x=Number(p.dataset.at);
+        if(Number.isInteger(x)&&x>=0&&x<body.length){from=Math.min(from,x);at=Math.max(at,x)}
+      }
+      if(at<0)continue;
+      const end=lineEnd(at);
+      if(end<=from)continue;
+      const opener=document.createElement('span');
+      const label=first.matches('.rGrid')?'표':first.matches('.frame')?'상자':mode==='code'?'코드':'그림';
+      opener.className='zoomOpen';opener.tabIndex=0;
+      opener.setAttribute('role','button');opener.setAttribute('aria-haspopup','dialog');
+      opener.setAttribute('aria-label',label+' 원형 확대 보기');
+      opener.title=label+' 원형 확대 보기';
+      opener.dataset.zoomStart=from;opener.dataset.zoomEnd=end;
+      function enter(e){
+        e.stopPropagation();e.preventDefault();
+        openZoom(prose,opener,body.slice(from,end),label,query.trim());
+      }
+      opener.onclick=enter;
+      opener.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')enter(e)};
+      blocks[i].after(opener);
+      for(const p of points)ranges.set(p,opener);
+    }
+    return ranges;
+  }
+  function openZoom(prose,opener,text,label,query){
+    if(activeZoom||!reader.open)return;
+    const view=document.createElement('dialog'),style=getComputedStyle(prose);
+    const base=parseFloat(style.fontSize)||18;
+    view.className='sceneZoom';view.setAttribute('aria-label',label+' 확대 보기');
+    view.style.setProperty('--paper',style.getPropertyValue('--paper'));
+    view.style.setProperty('--ink',style.color);
+    view.style.setProperty('--label-font',style.fontFamily);
+    view.innerHTML='<div class="zBar"><strong></strong><button type="button" data-z="fit" title="화면에 맞춤 (0)">맞춤</button>'+
+      '<button type="button" data-z="minus" aria-label="축소">−</button><output aria-live="polite"></output>'+
+      '<button type="button" data-z="plus" aria-label="확대">＋</button>'+
+      '<button type="button" data-z="close" aria-label="확대 보기 닫기">×</button></div>'+
+      '<div class="zPan" tabindex="0" role="region" aria-label="확대된 원문"><pre></pre></div>'+
+      '<div class="zHint">손가락이나 방향키로 이동 · 100%는 독서 글자 크기</div>';
+    const pan=view.querySelector('.zPan'),ink=view.querySelector('pre'),pct=view.querySelector('output');
+    view.querySelector('strong').textContent=label+' 원형';
+    if(query){
+      let pos=0;
+      for(const m of text.matchAll(new RegExp(query.replace(/[.*+?^${()}|[\]\\]/g,'\\$&'),'giu'))){
+        const mark=document.createElement('mark');mark.textContent=m[0];
+        ink.append(text.slice(pos,m.index),mark);pos=m.index+m[0].length;
+      }
+      ink.append(text.slice(pos));
+    }else ink.textContent=text;
+    // The Latin monospace font can fall back to a narrower Hangul face.
+    // Reserve the same columns as V5, preserving text, selection and marks.
+    if(text.length<=16384)for(const piece of [...ink.childNodes]){
+      const run=piece.textContent;
+      if(!/[^\x00-\x7f]/.test(run))continue;
+      const frag=document.createDocumentFragment();
+      let end=0;
+      for(const c of DiaryStructureV5.cells(run)){
+        if(c.w!==2||c.v==='\t')continue;
+        if(c.p>end)frag.append(run.slice(end,c.p));
+        const span=document.createElement('span');
+        span.textContent=c.v;
+        frag.append(span);end=c.e;
+      }
+      if(!end)continue;
+      if(end<run.length)frag.append(run.slice(end));
+      if(piece.nodeType===3)piece.replaceWith(frag);else piece.replaceChildren(frag);
+    }
+    const control=k=>view.querySelector('[data-z="'+k+'"]');
+    const parent=prose.closest('article,.pScroll'),oldY=parent.scrollTop,oldWidth=prose.clientWidth;
+    let frame,scale=1,matching=true,observer,done=false;
+    function close(){
+      if(done)return;
+      done=true;activeZoom=null;cancelAnimationFrame(frame);
+      observer?.disconnect();window.removeEventListener('resize',resize);
+      document.fonts?.removeEventListener?.('loadingdone',resize);
+      if(view.open)view.close();
+      view.remove();
+      if(opener.isConnected){
+        opener.focus({preventScroll:true});
+        if(parent.isConnected&&oldWidth===prose.clientWidth)parent.scrollTop=oldY;
+      }else if(reader.open)reader.focus({preventScroll:true});
+    }
+    function change(factor){
+      if(done)return;
+      const maxX=pan.scrollWidth-pan.clientWidth,maxY=pan.scrollHeight-pan.clientHeight;
+      const x=maxX>0?pan.scrollLeft/maxX:.5,y=maxY>0?pan.scrollTop/maxY:.5;
+      matching=factor==null;
+      if(matching){
+        ink.style.fontSize=base+'px';
+        const rect=ink.getBoundingClientRect();
+        scale=Math.min(1,(pan.clientWidth-36)/Math.max(1,rect.width),(pan.clientHeight-36)/Math.max(1,rect.height));
+      }else scale=factor;
+      scale=Math.min(4,Math.max(.01,scale));
+      ink.style.fontSize=base*scale+'px';
+      if(matching)for(let i=0;i<3;i++){
+        const {width,height}=ink.getBoundingClientRect();
+        const ratio=Math.min((pan.clientWidth-34)/width,(pan.clientHeight-34)/height);
+        if(ratio>=1||scale<=.01)break;
+        scale=Math.max(.01,scale*ratio);
+        ink.style.fontSize=base*scale+'px';
+      }
+      control('fit').setAttribute('aria-pressed',String(matching));
+      control('minus').disabled=scale<=.05;
+      control('plus').disabled=scale>=4;
+      pct.textContent=Math.round(scale*100)+'%';
+      pan.scrollLeft=matching?0:Math.round(x*(pan.scrollWidth-pan.clientWidth));
+      pan.scrollTop=matching?0:Math.round(y*(pan.scrollHeight-pan.clientHeight));
+    }
+    function zoom(more){change(more?(scale<.8?Math.min(1,Math.max(.25,scale*1.6)):scale*1.25):scale/1.25)}
+    function resize(){
+      cancelAnimationFrame(frame);
+      if(!done&&matching)frame=requestAnimationFrame(()=>change(null));
+    }
+    view.onkeydown=e=>{
+      e.stopPropagation();
+      if(e.ctrlKey||e.metaKey||e.altKey)return;
+      const key=e.key;
+      if(key==='Escape')close();
+      else if(key==='+'||key==='=')zoom(true);
+      else if(key==='-')zoom(false);
+      else if(key==='0')change(null);
+      else if(key==='1')change(1);
+      else if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(key)){
+        if(key==='ArrowUp'||key==='ArrowDown')pan.scrollTop+=key==='ArrowUp'?-60:60;
+        else pan.scrollLeft+=key==='ArrowLeft'?-60:60;
+      }else return;
+      e.preventDefault();
+    };
+    control('close').onclick=close;
+    control('fit').onclick=()=>change(null);
+    control('plus').onclick=()=>zoom(true);
+    control('minus').onclick=()=>zoom(false);
+    view.oncancel=e=>{e.preventDefault();close()};
+    view.onclose=close;
+    view.onclick=e=>{
+      if(e.target!==view)return;
+      const b=view.getBoundingClientRect();
+      if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)close();
+    };
+    // Native touch panning and selection. Mouse users can scroll sideways
+    // with Shift + wheel or drag the empty margins without selecting text.
+    let drag;
+    pan.onpointerdown=e=>{
+      if(e.pointerType!=='mouse'||e.button!==0||e.target!==pan)return;
+      drag=[e.clientX+pan.scrollLeft,e.clientY+pan.scrollTop];pan.setPointerCapture(e.pointerId);
+    };
+    pan.onpointermove=e=>{if(drag){pan.scrollLeft=drag[0]-e.clientX;pan.scrollTop=drag[1]-e.clientY}};
+    pan.onlostpointercapture=()=>{drag=null};
+    root.append(view);activeZoom=close;
+    view.showModal();change(null);pan.focus({preventScroll:true});
+    if(window.ResizeObserver){observer=new ResizeObserver(resize);observer.observe(pan)}
+    window.addEventListener('resize',resize);
+    document.fonts?.addEventListener?.('loadingdone',resize);
+  }
+
   let proofState;
   function showProof(host,item,view){
     if(!item.piece){
@@ -8647,6 +9162,7 @@ const DiaryTypeset=(()=>{
     }
     // Use the actual reader renderer, preferences, shared CSS and width fitter.
     result.content.innerHTML=DiaryTypeset.render(item,body,'',ui.esc);
+    const zoomTargets=connectZoom(result.content,body);
     result.nodes=Array.from(result.content.querySelectorAll('[data-at]')).sort((a,b)=>a.dataset.at-b.dataset.at);
     const peers=new Map();
     for(const node of result.nodes){
@@ -8675,13 +9191,13 @@ const DiaryTypeset=(()=>{
       let lo=0,hi=a.length;
       while(lo<hi){const m=(lo+hi)>>1;if(top(a[m])<=y+0.5)lo=m+1;else hi=m}
       const node=a[Math.max(0,lo-1)];
-      const height=(p===result&&node.closest('.figure,.rGrid,.passage')?node.offsetHeight:a[lo]?top(a[lo])-top(node):node.offsetHeight)||1;
+      const height=(p===result&&node.closest('.figure,.rGrid,.rScene,.passage')?node.offsetHeight:a[lo]?top(a[lo])-top(node):node.offsetHeight)||1;
       return {at:+node.dataset.at,from:node.dataset.from,part:Math.min(1,Math.max(0,(y-top(node))/height))};
     }
     function write(p,anchor){
       const exact=p===result&&anchor.from!=null&&peers.get(anchor.at)?.find(n=>n.dataset.from===anchor.from);
       const node=exact||locate(p,anchor.at),el=p.scroller;
-      const height=node.nextElementSibling&&!node.closest('.figure,.rGrid,.passage')?top(node.nextElementSibling)-top(node):node.offsetHeight;
+      const height=node.nextElementSibling&&!node.closest('.figure,.rGrid,.rScene,.passage')?top(node.nextElementSibling)-top(node):node.offsetHeight;
       const inset=anchor.context?Math.min(90,el.clientHeight*.22):0;
       const y=Math.max(0,top(node)+(anchor.at===+node.dataset.at?anchor.part*height:0)-inset);
       // Permit alignment of a short column with the last rows of a tall one.
@@ -8756,6 +9272,11 @@ const DiaryTypeset=(()=>{
         if(cells?.length>=2)info.push(cells[0].offsetTop===cells[1].offsetTop?'열 나란히':'항목별 세로 배치');
       }
       if(fig)info.push(!fig.firstElementChild.nextElementSibling?'독립 그림':fig.classList.contains('side')?'좌우 배치':'상하 배치');
+      const stage=row.closest('.rScene');
+      if(stage){
+        const type=({pair:'비교',route:'방향 연결',equation:'연산',landscape:'풍경',diagram:'도식',chain:'관계도',fork:'합류 도식',wired:'연결된 상자'})[stage.dataset.layout]||'장면';
+        info.push(type+' · '+(stage.classList.contains('stacked')?'세로 배치':stage.matches('.diagram')?'원형 배치':stage.matches('.fork')?'연결부 원형 유지':'가로 배치'));
+      }
       const base=parseFloat(getComputedStyle(result.content).fontSize);
       let small=false,over=false;
       for(const node of peersHere){
@@ -8766,6 +9287,7 @@ const DiaryTypeset=(()=>{
         small||=size<=10&&/\S/.test(node.textContent);
         over||=node.scrollWidth>node.clientWidth+1&&node.clientWidth>0;
       }
+      if(peersHere.some(n=>zoomTargets?.has(n)))info.push('원형 확대 가능');
       if(small)info.push('축소 주의 · 10px 이하');
       if(over)info.push('너비 초과 확인');
       el.textContent=info.join(' · ');
@@ -8777,6 +9299,13 @@ const DiaryTypeset=(()=>{
       if(f)block(details,'pMap',f.source+' 코드 경계 '+span(f.start,f.end)+' · '+f.state+' · '+
         (f.paired?'닫힘':'닫힘 미확인')+' · '+f.why);
       const steps=[];
+      if(r.sceneLayout){
+        block(details,'pMap','장면 구성 · '+r.sceneLayout.why);
+        for(const a of r.sceneLayout.parts||[])if(a.e>a.p){
+          const role=({ink:'그림',label:'문구',rail:'테두리',stem:'세로선',sign:'관계 기호',arrow:'화살표',wire:'연결선'})[a.role]||'기호';
+          steps.push({...a,label:'장면 '+(a.group==null?'':a.group+' · ')+role});
+        }
+      }
       const add=(a,label)=>{if(a.e>a.p)steps.push({...a,label})};
       if(r.begin&&!r.flow&&!r.grid&&!r.sectionTitle)add({p:0,e:r.begin},'행 머리 변환');
       for(const g of r.guards||[])add(g,'보호 · '+g.why);
@@ -8794,7 +9323,15 @@ const DiaryTypeset=(()=>{
       if(!steps.length)return;
       const box=block(details,'pRanges');
       line(box,'span','서식 처리');
-      for(const a of steps)button(box,a.label+' '+span(a.p,a.e),()=>focusRange(i,a));
+      for(const a of steps)button(box,a.label+' '+span(a.p,a.e),()=>{
+        focusRange(i,a);
+        if(!r.sceneLayout)return;
+        const target=peers.get(r.x)?.find(n=>+n.dataset.from===r.x+a.p);
+        if(target&&visible(result)){
+          const anchor={at:r.x,from:target.dataset.from,part:0,context:true};
+          place.anchors[2]=anchor;write(result,anchor);
+        }
+      });
     }
     function explain(i){
       const {r,local,links,source,applied}=data[i];
@@ -9600,6 +10137,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     fillFirst(s);
   }
   function closeReader(){
+    activeZoom?.();
     if(trial)return trial.finish(false);
     dock(false,false);
     shelf.leave();
@@ -10923,7 +11461,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.6.3',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.6.4',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -11137,7 +11675,7 @@ function visual(prose){
   if(!prose)return [];
   if(visualOrders.has(prose))return visualOrders.get(prose);
   const nodes=Array.from(prose.querySelectorAll('[data-at],p'));
-  if(prose.querySelector('.figure.side,.rGrid,.passage')){
+  if(prose.querySelector('.figure.side,.rScene,.rGrid,.passage')){
     const y=new Map(nodes.map(el=>[el,el.getBoundingClientRect().top]));
     nodes.sort((a,b)=>y.get(a)-y.get(b));
   }
@@ -11148,6 +11686,44 @@ function fit(app){
   for(const p of app.querySelectorAll('.prose'))visualOrders.delete(p);
   // Read widths at the preferred size, then write layout decisions together.
   // A line never scales independently within a drawing.
+  // Restore preferred scale before each measurement. Read every intrinsic
+  // width before mutating any layout to avoid one reflow per scene.
+  const scenes=Array.from(app.querySelectorAll('.prose .rScene'));
+  for(const box of scenes){
+    box.classList.remove('stacked');box.classList.add('probing');
+    for(const g of box.querySelectorAll('.sceneGlyph'))g.style.removeProperty('font-size');
+  }
+  const sceneSizes=scenes.map(box=>{
+    const line=box.querySelector('.scenePair')||box;
+    const parts=Array.from(line.children);
+    const glyphs=Array.from(box.querySelectorAll('.sceneGlyph'));
+    const cs=getComputedStyle(line),em=parseFloat(cs.fontSize);
+    const room=line.clientWidth;
+    const gap=parseFloat(cs.columnGap)||0;
+    const sign=line.querySelector('.sceneBridge .arrow')||line.querySelector('.sceneBridge .sign');
+    const across=sign?.offsetWidth||0;
+    const need=parts.reduce((w,t)=>w+t.offsetWidth,0)+Math.max(0,parts.length-1)*gap;
+    const widths=glyphs.map(g=>[g,g.offsetWidth,parseFloat(getComputedStyle(g).fontSize)]);
+    const stack=box.classList.contains('fork')?room<em*28:
+      line===box?need>room-2:room<em*18||Math.min(need,em*26)>room-2;
+    return {box,room,stack,across,widths};
+  });
+  for(const {box,room,stack,across,widths} of sceneSizes){
+    box.classList.remove('probing');
+    if(!room)continue;
+    box.classList.toggle('stacked',stack);
+    if(across)box.style.setProperty('--across',across+'px');
+    for(const [g,width,em] of widths)if(width>room-2)g.style.fontSize=em*(room-4)/width+'px';
+  }
+  for(let pass=0;pass<3;pass++){
+    const changes=[];
+    for(const {room,widths} of sceneSizes)if(room)for(const [g] of widths){
+      const w=g.offsetWidth;
+      if(w>room)changes.push([g,parseFloat(getComputedStyle(g).fontSize)*(room-4)/w]);
+    }
+    if(!changes.length)break;
+    for(const [g,size] of changes)g.style.fontSize=size+'px';
+  }
   const figures=Array.from(app.querySelectorAll('.prose .figure'));
   for(const g of figures){
     g.classList.remove('side');
@@ -11200,8 +11776,9 @@ function fit(app){
     // scrollWidth can exclude the trailing code padding with overflowing
     // text. Measure the actual glyph run against the inner width too.
     const range=document.createRange();
+    const gutter=el=>/[│┃║|┘└╝╚]$/.test(el.textContent.trimEnd());
     function correction(el){
-      if(el.classList.contains('fixed')){
+      if(el.classList.contains('fixed')||gutter(el)){
         range.selectNodeContents(el);
         const width=range.getBoundingClientRect().width,style=getComputedStyle(el);
         const space=el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
@@ -11271,7 +11848,18 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 .prose .code:not(:has(+.code)){padding-bottom:.48em;border-radius:0 0 .5em .5em}
 .prose .art{font-size:.94em;line-height:1.25}
 .prose [data-at].measuring{white-space:pre}
-.prose .inkRun{display:inline-block;white-space:nowrap;word-break:keep-all;overflow-wrap:normal;letter-spacing:0}
+.prose .inkRun{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-all;text-wrap:balance;letter-spacing:0;vertical-align:bottom}
+.prose .endPair{white-space:nowrap}
+.prose .notice .words:not(.item),.prose .noticeLine[data-at]{white-space:normal}
+.prose .notice .words:not(.item){text-wrap:pretty}
+.prose .notice .boxTitle{font-weight:700;text-wrap:balance}
+.prose .frame .noticeText+.noticeText{margin-top:.32em}
+.prose .frame .capRail{display:flex;align-items:center;gap:.5em;line-height:1.4;justify-content:center}
+.prose .capRail span{flex:1;border-top:var(--stroke);opacity:.65}
+.prose .codeNotice{font-family:Consolas,monospace;line-height:1.58;letter-spacing:0}
+.prose .figure:not(.side):not(.linked){align-items:center}
+.prose .figure:not(.side)>.legend{line-height:var(--lh)}
+.prose .sectionTitle,.prose .heading{text-wrap:balance}
 .prose .frame{--stroke:1px solid;color:inherit;border-inline:var(--stroke);border-color:color-mix(in srgb,currentColor 62%,transparent);background:var(--tint);min-width:0}
 .prose .frame.double{--stroke:4px double}
 .prose .frame.heavy{--stroke:3px solid}
@@ -11283,6 +11871,54 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 .prose .words.centered{text-align:center}
 .prose .words.item .marker{white-space:break-spaces}
 .prose .figure{display:flex;flex-direction:column;align-items:flex-start;gap:.52em;min-width:0}
+.prose .rScene{display:flex;align-items:center;justify-content:center;gap:.75em;min-width:0;text-align:center;margin-block:1.05em;letter-spacing:normal}
+.prose .rScene:is(.wired,.chain){display:block}
+.prose .scenePair{display:flex;align-items:center;justify-content:center;gap:.55em}
+.prose .sceneUnit{min-width:0;display:flex;flex-direction:column;align-items:center;gap:.5em;max-width:100%}
+.prose .sceneGlyph{font:normal .94em/1.25 Consolas,"Courier New",monospace;letter-spacing:0;width:max-content;text-align:left}
+.prose .sceneStroke[data-at],.prose .sceneSign[data-at]{white-space:pre}
+.prose .sceneBridge{flex:none;font-weight:700;line-height:1.3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15em}
+.prose .sceneSign.arrow,.prose .wired .sceneSign,.prose .chain .sceneSign{font:normal .94em/1.15 Consolas,monospace}
+.prose .sceneLabel{line-height:1.55;overflow-wrap:anywhere;text-wrap:balance}
+.prose .sceneNotes{max-width:min(100%,18em)}
+.prose .sceneLabel+.sceneLabel{margin-top:.18em}
+.prose .rScene.stacked:not(.landscape),.prose .rScene.stacked .scenePair{flex-direction:column}
+.prose .rScene.stacked .sceneUnit{max-width:100%}
+.prose .route.stacked .sceneBridge,.prose .wired.stacked .sceneBridge,.prose .chain.stacked .sceneBridge{flex-direction:row;min-height:var(--across)}
+.prose .route.stacked .sceneSign.arrow,.prose .wired.stacked .sceneSign.sign,.prose .chain.stacked .sceneBridge .sceneSign{transform:rotate(90deg)}
+.prose .rScene.landscape{align-items:flex-start;column-gap:.7em;row-gap:1em}
+.prose .landscape.stacked{flex-wrap:wrap}
+.prose .landscape .sceneUnit{flex:none}
+.prose .landscape .sceneNotes{max-width:min(100%,9em)}
+.prose .wired{padding:.72em;border:1px solid currentColor;border-radius:.4em}
+.prose .wired .sceneHeading{font-weight:700;margin-bottom:.76em}
+.prose .wired .sceneUnit{border:1px solid currentColor;padding:.34em .46em}
+.prose .wired .scenePair{gap:0}
+.prose .wired .sceneBridge{position:relative}
+.prose .wired .sceneBridge .sceneLabel{position:absolute;top:100%;font-size:.92em;font-weight:400}
+.prose .wired.stacked .sceneBridge{width:100%}
+.prose .wired.stacked .sceneBridge .sceneLabel{top:50%;left:calc(50% + 1em);width:max-content;max-width:calc(50% - 1.1em);transform:translateY(-50%)}
+.prose .sceneStem{display:flex;gap:.45em;align-items:center;justify-content:center}
+.prose .sceneStep,.prose .chain .sceneUnit{background:var(--tint);border-radius:.46em;padding:.32em .6em}
+.prose .chain .sceneStep{width:fit-content;margin-inline:auto}
+.prose .chain .scenePair{margin-block:.36em}
+.prose .chain .sceneSign.stem{line-height:1.15}
+.prose .rScene.probing .sceneUnit{flex:none}
+.prose .rScene.probing .sceneGlyph{font-size:.94em}
+.prose .rScene.probing .sceneUnit{width:max-content;max-width:none}
+.prose .rScene.fork{display:block}
+.prose .chain:not(.stacked):has(.scenePair) :is(.sceneStem,.sceneStep){width:calc(50% - 1.6em);margin-inline:0 auto}
+.prose .chain:not(.stacked) .scenePair~:is(.sceneStem,.sceneStep){margin-inline:auto 0}
+.prose .chain:not(.stacked) .scenePair .sceneUnit{flex:1}
+.prose .chain .sceneStem{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:.3em;text-align:left}
+.prose .chain .sceneStem .sceneSign{grid-column:2}
+.prose .chain.stacked .sceneStem{display:flex;flex-direction:column;gap:0;text-align:center}
+
+.prose .sceneFork{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1.2fr) auto minmax(0,1fr);align-items:center;gap:.24em}
+.prose .sceneFork .sceneSign{font:normal .85em/1 Consolas,monospace}
+.prose .fork.stacked .sceneFork{grid-template-columns:minmax(0,1fr) auto auto minmax(0,1fr)}
+.prose .fork.stacked .sceneFork>:nth-child(3){grid-row:1;grid-column:1/-1}
+.prose .fork .sceneUnit:last-child .sceneNotes{max-width:100%}
 .prose .figure.side{flex-direction:row;gap:1em}
 .prose .figure.side.reverse{flex-direction:row-reverse}
 .prose .legend{flex:1;min-width:0;width:100%}
@@ -11307,6 +11943,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 .prose .figure.diagram{align-items:center}
 .prose .frame{margin-block:.85em;display:flow-root}
 .prose .frame .figure{margin:.65em .72em}
+.prose .boxTitle .spacedWord{display:inline-block;max-width:100%;vertical-align:bottom;word-spacing:-.09em;white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
 .prose .frame .boxTitle{font-weight:700;line-height:1.55;letter-spacing:.01em;text-wrap:balance}
 .prose .frame .boxTitle+.words:not(:empty){margin-top:.42em}
 .prose .frame .words.item+.words.item{margin-top:.24em}
@@ -11381,12 +12018,50 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 .prose .heading{text-wrap:balance}
 .prose .heading+.line,.prose .heading+.passage{margin-block-start:.34em}
 .prose p{white-space:break-spaces}
+.prose .zoomOpen{
+  display:flex;align-items:center;justify-content:center;gap:5px;width:max-content;max-width:100%;
+  min-width:44px;height:32px;margin:.18em 0 .52em auto;padding:0 10px;
+  border-radius:16px;background:color-mix(in srgb,currentColor 6%,transparent);
+  color:color-mix(in srgb,currentColor 76%,#8375cd);font:600 12px/1.2 system-ui,sans-serif;
+  letter-spacing:0;user-select:none;cursor:zoom-in;touch-action:manipulation;
+}
+.prose .zoomOpen:before{content:"확대"}
+.prose .zoomOpen:after{content:"↗";font-size:14px}
+.prose .zoomOpen:focus-visible{outline:2px solid #8879cf;outline-offset:-2px}
+.prose .zoomOpen:hover{background:color-mix(in srgb,#9081d7 22%,transparent)}
+@media(pointer:coarse){.prose .zoomOpen{height:40px;padding-inline:14px;border-radius:20px}}
+dialog.sceneZoom{
+  position:fixed;inset:0;margin:auto;width:min(94vw,1120px);height:min(92vh,850px);height:min(92dvh,850px);
+  max-width:none;max-height:none;padding:0;border:0;border-radius:18px;background:var(--paper);color:var(--ink);
+  overflow:hidden;box-shadow:0 18px 70px #18142b44;font:14px/1.4 system-ui,sans-serif;overscroll-behavior:contain;
+}
+.sceneZoom[open]{display:flex;flex-direction:column}
+.sceneZoom::backdrop{background:#1813298c}
+.sceneZoom .zBar{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:none;padding:9px 12px;border-bottom:1px solid color-mix(in srgb,currentColor 13%,transparent)}
+.sceneZoom .zBar strong{margin-right:auto;font:600 15px/1.5 var(--label-font)}
+.sceneZoom .zBar button{font:600 19px/1.2 system-ui,sans-serif;background:transparent;color:inherit;min-width:42px;height:42px;padding:0 7px}
+.sceneZoom .zBar [data-z=fit]{font-size:14px}
+.sceneZoom .zBar button:is(:hover,[aria-pressed="true"]){background:color-mix(in srgb,#9382ee 20%,transparent);filter:none}
+.sceneZoom output{color:inherit;width:46px;font-variant-numeric:tabular-nums;text-align:center}
+.sceneZoom .zPan{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;padding:16px;cursor:grab;outline-offset:-3px}
+.sceneZoom .zPan:active{cursor:grabbing}
+.sceneZoom pre{flex:none;width:max-content;margin:auto;white-space:pre;word-break:normal;letter-spacing:0;tab-size:4;cursor:text;user-select:text;-webkit-user-select:text;font:1em/1.32 Consolas,"Courier New",monospace;font-variant-ligatures:none}
+.sceneZoom mark{color:#392300;background:#ffe38f}
+.sceneZoom pre span{display:inline-block;width:2ch;text-align:center}
+.sceneZoom .zPan:focus-visible{outline:2px solid color-mix(in srgb,#9081d7 48%,transparent)}
+.sceneZoom .zHint{padding:10px 8px;text-align:center;font-size:12px;color:color-mix(in srgb,currentColor 74%,#8375cd)}
+@media(max-width:465px){
+  dialog.sceneZoom{width:100vw;height:100vh;height:100dvh;border-radius:0;padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom)}
+  .sceneZoom .zBar{padding:6px 4px;gap:1px;justify-content:space-between}
+  .sceneZoom .zBar strong{display:none}
+}
+@media(max-height:320px){.sceneZoom .zHint{display:none}}
 `;
     css.textContent+=bodyCSS;
     const shared=document.createElement('style');shared.textContent=bodyCSS;root.append(shared);
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.6.3',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.6.4',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -11877,13 +12552,14 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
     function bindPage(jump){
       const a=get('article'),r=current();if(!a||!r)return;
       a.dataset.uid=r.uid;
+      connectZoom(a.querySelector('.prose'),r.body,st.query);
       const section=get('section');
       let on=true,down=null,drag=false,last=0;
       function menus(show){ui.menus(section,show);on=!section.classList.contains('quiet')}
       restore(a,st.places.get(r.uid));
       if(jump&&st.query.trim()){
         const first=a.querySelector('.prose mark')||a.querySelector('mark');
-        const group=first?.closest('.figure,.rGrid');
+        const group=first?.closest('.figure,.rGrid,.rScene');
         const hit=group?Array.from(group.querySelectorAll('mark')).sort((x,y)=>{
           const pos=n=>Number(n.closest('[data-from]')?.dataset.from??n.closest('[data-at]')?.dataset.at);
           return pos(x)-pos(y);
@@ -12601,7 +13277,16 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
       const pos=settledTop.get(a)===a.scrollTop?st.places.get(st.current):measure(a);
       ui.fit(app);restore(a,pos);
     });
-    if(!trial&&window.ResizeObserver){watch=new ResizeObserver(layout);watch.observe(app)}
+    // A layout change can switch the shelf between its folded and wide
+    // modes, changing the element being observed. Coalesce these callbacks
+    // outside the ResizeObserver delivery loop.
+    if(!trial&&window.ResizeObserver){
+      let pendingFrame=0;
+      watch=new ResizeObserver(()=>{
+        if(!pendingFrame)pendingFrame=requestAnimationFrame(()=>{pendingFrame=0;layout()});
+      });
+      watch.observe(app);
+    }
     if(!trial)window.addEventListener('resize',layout);
     if(!trial)window.visualViewport?.addEventListener('resize',layout);
     if(!trial)window.addEventListener('pagehide',checkpoint);
