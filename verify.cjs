@@ -371,4 +371,42 @@ const damaged=splitText('앞\n**글**\n끝');
 damaged.piece.spans[0].start++;
 const fallback=ui.render({rows:[{uid:'x',card:damaged,body:damaged.piece.body}],current:'x'});
 assert.ok(fallback.reader.includes('<p>앞\n**글**\n끝</p>'));
+// Keep each visible piece addressable without converting strokes to markup.
+{
+ const T=api.DiaryTypeset;
+ const mix=['  . * .',' * ( · ) *    **설명**','  . * .'].join('\r\n');
+ const html=typeset(mix);
+ assert.ok(!html.includes('class="marker"')&&html.includes('<strong>설명</strong>'));
+ const v=T.structure(mix),layers=T.describe(v);
+ assert.ok(v.scenes.length&&layers.tags.includes('장면'));
+ assert.ok(!v.tags.includes('장면')); // Independent of the split input.
+ assert.equal(T.structure(mix),v);
+ for(const scene of v.scenes){
+   const ids=new Set(scene.parts.map(p=>p.id));
+   assert.equal(ids.size,scene.parts.length);
+   let end=scene.start;
+   for(const p of scene.parts){
+     const r=v.rows[p.i];
+     assert.ok(p.start>=end&&p.start<p.end&&p.end<=scene.end);
+     assert.equal(p.start,r.x+p.p);
+     assert.equal(p.end,r.x+p.e);
+     assert.ok(p.e<=r.length);
+     end=p.end;
+   }
+   for(const edge of scene.links)assert.ok(ids.has(edge.from)&&ids.has(edge.to));
+ }
+ const ticks='\x60';
+ const framedLines=['========','|| 안내 ||','|| 기록 ||','========'].map(t=>ticks+t+ticks).join('\n')+' *(메모)*';
+ const closed=typeset(framedLines);
+ assert.equal(closed.match(/class="stroke"/g)?.length,4);
+ assert.ok(closed.includes('<em>(메모)</em>')&&!closed.includes(ticks));
+ assert.ok(typeset(framedLines,ticks).includes('<mark>'+ticks+'</mark>'));
+ const safe=typeset('<s>글</s> <s class=x>원문</s> <script>문구</script>');
+ assert.ok(safe.includes('<s>글</s>')&&!safe.includes('<s class=')&&!safe.includes('<script>'));
+ assert.ok(typeset('기\u0336록\u0336').includes('<s>기록</s>'));
+ assert.ok(typeset('시작\n~~~ ~ ~~~\n**끝**').includes('<strong>끝</strong>'));
+ const code=typeset('앞\n~~~js\n<s>내용</s>\n~~~~~~~\n**끝**');
+ assert.ok(!code.includes('<s>')&&code.includes('<strong>끝</strong>'));
+ assert.ok(typeset('앞\n'+ticks+'<s>글</s>'+ticks+'\n뒤').includes('<code>&lt;s&gt;글&lt;/s&gt;</code>'));
+}
 console.log('Moabom '+version+' OK',files);

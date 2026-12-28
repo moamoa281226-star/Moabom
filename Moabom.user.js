@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.6.2
+// @version      0.6.3
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -260,7 +260,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.6.2', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.6.3', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -2558,6 +2558,312 @@ return Object.freeze({analyze,structure,admit12,parseShortcut,markdown15});
 // 
 // 
 // V5 · local scope only. Third-party notices in LICENSES.txt.
+// Scene geometry is independent of the reader width. Intervals are half-open
+// UTF-16 spans, left/right are approximate display columns from V5 graphemes.
+const DiaryScenes=(()=>{
+  'use strict';
+  const wave=/^\s*~+(?:\s+~+)+\s*$/u;
+  const stroke=/^\s*[│┃|]\s*$/u;
+  const pointer=/^\s*[▲▼↑↓⇧⇩](?:\s|$)/u;
+  const arrow=/(?:<[-=─━]+>|[+]?[-=─━]{2,}>|<[-=─━]{2,}|←|→|↔|⇔|⇒|⇐|⟶|⟷)/gu;
+  const box=/[┌┏╔╭└┗╚╰][─━═┬┳╦┴┻╩]+[┐┓╗╮┘┛╝╯]|\+[-=]{3,}\+/gu;
+  const artKind=k=>k==='art'||k==='face'||k==='emoji';
+  const middle=a=>(a.left+a.right)/2;
+  const distance=(a,b)=>Math.max(a.left-b.right,b.left-a.right,0);
+  function closest(a,list,limit){
+    let best,score=Infinity;
+    for(const b of list){
+      const d=distance(a,b);
+      if(d>limit)continue;
+      const s=d*3+Math.abs(middle(a)-middle(b))*.25;
+      if(s<score){score=s;best=b}
+    }
+    return best;
+  }
+  function analyze(text,rows,rels=[]){
+    const scenes=[], flags=[], lines=rows.map(r=>r.t??text.slice(r.x,r.x+r.length));
+    for(const {k,A,B} of rels){
+      if(k==='그림'||k==='부분 그림'){
+        for(const a of A)flags[a.i]='art';
+        for(const b of B)flags[b.i]??='caption';
+      }
+    }
+    const info=rows.map((r,i)=>{
+      const t=lines[i],has=k=>r.k.includes(k);
+      const frame=has('테두리')&&(/[┌┏╔╭└┗╚╰┐┓╗╮┘┛╝╯├┣╠┤┫╣]/u.test(t)||/^\s*[│┃║|].*[│┃║|]\s*$/u.test(t)||/^\s*\+[-=]+\+\s*$/.test(t));
+      // A run of short headings, quotes and checkboxes can match V5's
+      // multi-line symbol heuristic. A textual marker does not imply ink.
+      const leading=t.match(/^\s*(?:#{1,6}|>+|[-*+•]|\d+[.)])\s+(.+)$/u);
+      const literal=/^\s*(?:[*_~]{1,3}[^*_~\n]+[*_~]{1,3}|\x60[^\x60]*\x60)\s*$/u.test(t);
+      const normal=!frame&&(has('체크')||leading&&/[\p{L}\p{N}]/u.test(leading[1])&&
+        !/^\s*(?:[-+*]\s+)?[A-Za-z0-9]\s+[-+*](?:\s|$)/u.test(leading[1])||
+        literal&&/[\p{L}\p{N}]/u.test(t)&&!/[\\/|]/u.test(t));
+      if(normal)return {r,t,plain:true,adjacent:false};
+      const draw=flags[i]==='art'||has('그림')||wave.test(t);
+      const stem=stroke.test(t)||pointer.test(t);
+      const complex=has('화살표')&&(/^\s*(?:←|→|<--|-->)|\[.*\]/.test(t)||has('카오모지')||has('이모지'))||/^\s*[─━]+>/.test(t);
+      const adjacent=stem||draw||frame||complex||flags[i]==='caption';
+      return {r,t,frame,draw,stem,complex,adjacent};
+    });
+    for(let i=0;i<info.length;i++){
+      const o=info[i];
+      if(o.plain||o.adjacent||!o.t.trim()||o.t.length>160||o.r.k.some(k=>['목록','체크','코드 경계','구분선'].includes(k)))continue;
+      const before=info[i-1],after=info[i+1];
+      if(before?.stem||after?.stem||before?.draw&&(/^\s{2,}[\p{L}\[(（"“]/u.test(o.t)||/^\s*\*?[\[(（]/.test(o.t))||
+        after?.complex&&/^\s*\[/.test(o.t))o.adjacent=true;
+    }
+    for(let i=0;i<info.length;i++){
+      if(!info[i].adjacent)continue;
+      let last=i;
+      while(info[last+1]?.adjacent)last++;
+      const block=info.slice(i,last+1);
+      if(block.some(o=>o.frame||o.draw||o.complex||o.stem&&last>i)){
+        // Bound extra work on long machine-generated rows. V5 tags remain available.
+        if(block.every(o=>o.t.length<=4096))scenes.push(build(block,scenes.length));
+      }
+      i=last;
+    }
+    return scenes;
+  }
+  function build(block,id){
+    const parts=[],links=[],byLine=new Map(),bands=[];
+    const first=block[0].r.i,last=block.at(-1).r.i;
+    const framed=block.some(o=>o.frame), hasArt=block.some(o=>o.draw);
+    const state=last>first||framed?'confirmed':'candidate';
+    const scene={id,first,last,start:block[0].r.x,end:block.at(-1).r.x+block.at(-1).t.length,
+      state,why:framed?'모서리와 세로선의 위치를 행별로 대조':hasArt?'기존 그림 범위와 인접 행의 기호·정렬':'기호의 방향과 인접한 설명',parts,links};
+    function link(a,b,kind,why,state='confirmed'){
+      if(a&&b&&a!==b)links.push({from:a.id,to:b.id,kind,why,state});
+    }
+    let leftMargin=Infinity;
+    for(const o of block){
+      o.cells=o.r.c??DiaryStructureV5.cells(o.t);
+      leftMargin=Math.min(leftMargin,o.cells.find(c=>c.v.trim())?.x??Infinity);
+    }
+    for(const o of block){
+      const {r,t,cells,draw,frame,stem}=o, {i,x}=r;
+      const list=[];byLine.set(i,list);
+      const marks=new Array(t.length);
+      function mark(p,e,kind,role,why,protect=false,confidence='confirmed'){
+        marks.fill({kind,role,why,protect,state:confidence},p,e);
+      }
+      function matches(re,...args){
+        for(const m of t.matchAll(re))mark(m.index,m.index+m[0].length,...args);
+      }
+      for(const a of r.a)if(a.k==='그림'||a.k==='부분 그림')mark(a.p,a.e,'art','그림 획','인접한 그림의 기호 영역',true);
+      if(wave.test(t))mark(0,t.length,'art','물결','공백을 사이에 둔 물결 무늬',true);
+      if(draw){
+        matches(/\*[-_]{2,}[\p{L}\p{N}()]{1,6}[-_]{2,}\*/gu,'art','그림 획','짧은 중심을 감싸는 좌우 대칭 획',true);
+        matches(/\[[^\]\r\n]{1,100}\]/gu,'label','이름표','그림에 붙은 대괄호 문구');
+        matches(/[(（][^()（）]*[\p{L}\d]{2}[^()（）]*[)）]/gu,'label','부연','괄호 속 문자 설명');
+        matches(/(?<!\S)(?:\*{1,3}|~{2}|_{1,2})[\p{L}][^*~_\n]*[*~_]+(?=\s|$)/gu,'text','서식 문구','공백 뒤의 서식과 문자');
+      }else matches(/\[[^\]\r\n]{2,100}\]/gu,'label','이름표','장면에 인접한 대괄호 문구');
+      for(const a of r.a){
+        if(a.k==='카오모지')mark(a.p,a.e,'face','얼굴','얼굴 기호의 쌍',true);
+        if(a.k==='이모지')mark(a.p,a.e,'emoji','그림 문자','문자소 단위의 그림 문자',true);
+      }
+      if(frame){
+        matches(/[│┃║|┤├┫┣╠╣]/gu,'frame','칸막이','같은 틀 안의 세로 경계',true);
+        matches(/[├┣╠][─━═┼╋╬]+[┤┫╣]/gu,'frame','구획선','좌우 모서리를 잇는 내부 선',true);
+        matches(box,'frame','틀 경계','대응하는 양끝 모서리와 수평선',true);
+        // A table separator ends at the outer corners. A cable starts
+        // inside the first box and stops before the second box's contents.
+        for(const m of t.matchAll(/(?<=[├┣╠])[─━═]{2,}(?=[┤┫╣])/gu)){
+          const p=m.index,e=p+m[0].length;
+          if(/[│┃║][^│┃║]*\S/.test(t.slice(0,p-1))&&/\S[^│┃║]*[│┃║]/.test(t.slice(e+1))){
+            mark(p-1,p,'frame','칸막이','왼쪽 틀의 접합점',true);
+            mark(p,e,'line','연결선','마주 보는 안쪽 두 모서리 사이의 선',true);
+            mark(e,e+1,'frame','칸막이','오른쪽 틀의 접합점',true);
+          }
+        }
+      }
+      matches(arrow,'line','화살표','선과 방향 기호의 결합',true);
+      if(stem)matches(/[▲▼↑↓⇧⇩│┃|]/gu,'line','세로 연결','인접 행과 같은 열의 수직 기호',true);
+      for(const m of t.matchAll(/(?<!\S)(?:vs\.?|[+=≠×÷≈])(?=\s|$)/giu)){
+        const p=m.index,e=p+m[0].length;
+        if(!t.slice(0,p).trim()||!t.slice(e).trim()||!/^vs/i.test(m[0])&&!/\p{Extended_Pictographic}|[\p{L}\d]{2}|[()]/u.test(t))continue;
+        mark(p,e,'operator','연산·비교','양쪽이 분리된 비교 기호',true);
+      }
+      const segments=[];
+      // A range begins and ends at grapheme boundaries, even when a tag crosses
+      // only the base character of a combined emoji or a decomposed syllable.
+      const plain={kind:'text',role:frame?'칸 안 글':'문구',why:frame?'테두리 내부의 문자열':'그림 또는 선에 인접한 문자열',protect:false,state:'candidate'};
+      for(const [j,c] of cells.entries()){
+        let m=c.v.trim()?marks[c.p]||plain:null;
+        const prev=segments.at(-1);
+        // A label is a single selectable phrase, not one relation per word.
+        if(!m&&c.w===1&&prev?.m&&['text','label'].includes(prev.m.kind)){
+          const after=cells[j+1];
+          if(after?.v.trim()&&(marks[after.p]||plain)===prev.m)m=prev.m;
+        }
+        if(prev&&prev.m===m){prev.e=c.e;prev.right=c.x+c.w}
+        else segments.push({p:c.p,e:c.e,left:c.x,right:c.x+c.w,m});
+      }
+      for(const a of segments){
+        const {p,e,left,right,m}=a;
+        const item={id:parts.length,i,p,e,start:x+p,end:x+e,left,right,group:null,...m};
+        if(!m)Object.assign(item,{kind:'space',role:'문구 공백',protect:false,state:'confirmed',why:'글자 사이의 공백'});
+        if(m?.kind==='line'){
+          const v=t.slice(p,e);
+          item.direction=/^<.*>$|[↔⇔⟷]/.test(v)?'both':/^[<←⇐]/.test(v)?'left':/[>→⇒⟶]$/.test(v)?'right':
+            /[▼↓⇩]/.test(v)?'down':/[▲↑⇧]/.test(v)?'up':null;
+        }
+        parts.push(item);list.push(item);
+      }
+    }
+    // Vertical projection of empty columns distinguishes internal holes from
+    // persistent gutters. A closed pair such as /     \ keeps its own gap.
+    const occupied=new Map();
+    for(const [i,list] of byLine)occupied.set(i,list.filter(z=>z.kind==='space'&&z.p&&z!==list.at(-1)&&z.right-z.left>=2));
+    const tOf=a=>block[a.i-first].t.slice(a.p,a.e);
+    for(const [i,list] of byLine){
+      const frame=block[i-first].frame;
+      for(let j=0;j<list.length;j++){
+        const a=list[j];
+        if(a.kind!=='space')continue;
+        const prev=list[j-1],next=list[j+1],size=a.right-a.left;
+        const gap=(role,why,protect=false,state='confirmed')=>Object.assign(a,{role,why,protect,state});
+        if(!prev){gap('들여쓰기','공통 왼쪽 여백 '+leftMargin+'열, 나머지는 행별 위치',true);a.flex=Math.min(leftMargin,a.right);continue}
+        if(!next){gap('끝 여백','행 마지막 빈 공간');continue}
+        if([prev,next].some(b=>['operator','line'].includes(b.kind))){gap('연결 간격','연산 또는 연결 기호 옆의 공백');continue}
+        if(frame&&(prev.kind==='frame'||next.kind==='frame')){
+          gap(prev.kind==='frame'&&next.kind==='frame'&&size>2?'열·틀 간격':'틀 안 정렬','수직 경계 옆의 공백');continue;
+        }
+        if(artKind(prev.kind)&&artKind(next.kind)){
+          const aligned=size>=2&&[i-1,i+1].some(k=>occupied.get(k)?.some(b=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>=2));
+          const closed=/[(/\[|]$/u.test(tOf(prev))&&/^[)\\\]|]/u.test(tOf(next));
+          const gutter=!closed&&(size>=5||size>=2&&aligned&&(prev.kind==='emoji'||next.kind==='emoji'||/[~=_]{3}/.test(tOf(prev)+tOf(next)))||size>=3&&aligned&&/[()]|[\p{L}\d]/u.test(tOf(prev)+tOf(next)));
+          if(gutter)gap('그림 간격',aligned?'인접 행에도 반복된 빈 열':'넓은 그림 사이의 공간',false,aligned?'confirmed':'candidate');
+          else gap('그림 내부','형태를 구성하는 기호 사이',true);
+        }else if(artKind(prev.kind)||artKind(next.kind))gap('설명 간격','그림과 글이 만나는 공백');
+        else if(size>=3)gap('열 간격','서로 떨어진 두 문구',false,'candidate');
+      }
+    }
+
+    // Assign compact component numbers independently of the row segmentation.
+    // Top/bottom edges pair by column, not by the contents of the label.
+    let number=0;
+    const open=[];
+    for(const [i,list] of byLine){
+      for(const a of list){
+        if(a.kind==='frame'&&a.role==='틀 경계'){
+          const value=tOf(a), top=/^[┌┏╔╭]/.test(value),bottom=/^[└┗╚╰]/.test(value);
+          const find=open.findLastIndex(b=>Math.abs(b.left-a.left)<=1&&Math.abs(b.right-a.right)<=2&&b.i<i);
+          if(!top&&find>=0){
+            const b=open.splice(find,1)[0];
+            a.group=b.group;link(b,a,'상하 테두리','좌우 위치가 일치하는 닫힌 틀');continue;
+          }
+          if(!bottom){
+            const parent=open.findLast(b=>b.left<a.left&&b.right>a.right);
+            a.group=number++;open.push(a);
+            if(parent)link(parent,a,'틀 포함','외곽선 안에 다시 열린 틀');
+            continue;
+          }
+        }
+        if(a.kind==='space'||a.kind==='line'||a.kind==='operator')continue;
+        const parent=open.findLast(b=>b.left<=a.left+1&&b.right>=a.right-3);
+        if(parent){
+          if(a.kind==='frame')a.group=parent.group;
+          else if(a.kind==='art'&&/[\p{L}\p{N}]{2}/u.test(tOf(a)))Object.assign(a,{kind:'text',role:'칸 안 글',protect:false,why:'닫힌 틀의 문자 구간'});
+          if(a.kind==='text'||a.kind==='label')a.group=parent.group;
+          link(parent,a,'틀 포함','열 범위에 포함되는 내부 구간');
+        }
+      }
+      const current=[],previous=bands.at(-1)||[];
+      let band;
+      for(const a of list){
+        if(a.kind==='space'&&a.role==='그림 내부')continue;
+        if(!artKind(a.kind)){band=null;continue}
+        if(!band){
+          band={left:a.left,right:a.right,items:[]};
+          current.push(band);
+        }
+        band.items.push(a);band.right=a.right;
+      }
+      const used=new Set();
+      for(const b of current){
+        let prior=closest(b,previous.filter(z=>!used.has(z)),2);
+        if(!prior&&bands.length>=2){
+          const gap=closest(b,(byLine.get(i-1)||[]).filter(p=>p.kind==='label'),0);
+          if(gap)prior=closest(gap,bands.at(-2).filter(z=>!used.has(z)&&!previous.some(v=>v.group===z.group)),0);
+        }
+        b.group=prior?.group??number++;
+        if(prior){
+          used.add(prior);
+          const gap=prior.items[0].i<i-1;
+          link(prior.items[0],b.items[0],'세로 정렬',gap?'중간 문구와 같은 표시 열':'인접 행에서 겹치는 표시 열',gap||distance(b,prior)?'candidate':'confirmed');
+        }
+        b.items.forEach((a,j)=>{
+          a.group=b.group;
+          if(j)link(b.items[0],a,'그림 포함','그림 내부 공백 또는 연속 기호');
+        });
+      }
+      bands.push(current);
+    }
+    for(const a of open){a.state='held';a.why='짝이 맞는 닫힌 테두리 미확인'}
+    const visual=a=>artKind(a.kind)||a.kind==='frame';
+    const words=a=>a.kind==='text'||a.kind==='label';
+    for(const [i,list] of byLine){
+      const row=bands[i-first], prior=bands[i-first-1]||[], earlier=bands[i-first-2]||[];
+      const nearest=(a,step)=>{
+        for(let j=i+step;j>=first&&j<=last&&Math.abs(j-i)<=5;j+=step){
+          const node=closest(a,byLine.get(j).filter(b=>visual(b)||words(b)),3);
+          if(node)return node;
+        }
+      };
+      for(let j=0;j<list.length;j++){
+        const a=list[j],prev=list[j-1];
+        if(a.kind==='line'||a.kind==='operator'){
+          const vertical=a.role==='세로 연결';
+          const before=list.slice(0,j),after=list.slice(j+1);
+          const operand=b=>visual(b)||words(b);
+          let left=vertical?closest(a,(byLine.get(i-1)||[]).filter(p=>p.role==='세로 연결'),1)||nearest(a,-1):before.findLast(operand);
+          let right=vertical?closest(a,(byLine.get(i+1)||[]).filter(p=>p.role==='세로 연결'),1)||nearest(a,1):after.find(operand);
+          if(a.kind==='operator'&&left?.kind==='emoji'&&right?.kind==='emoji'&&tOf(left)===tOf(right)){
+            const outerLeft=before.slice(0,before.indexOf(left)).findLast(operand);
+            const outerRight=after.slice(after.indexOf(right)+1).find(operand);
+            if(outerLeft&&outerRight){
+              link(a,left,'양끝 장식','기호 좌우의 동일한 그림 문자');
+              link(a,right,'양끝 장식','기호 좌우의 동일한 그림 문자');
+              left=outerLeft;right=outerRight;
+            }
+          }
+          const reverse=['up','left'].includes(a.direction);
+          const kind=a.kind==='operator'?'연산·비교':a.direction==='both'?'양방향 연결':a.direction?'방향 연결':'연결';
+          if(!left||!right){a.state='held';a.why+=' · 한쪽 끝 미확인'}
+          if(!vertical||left?.role!=='세로 연결'||a.direction)link(reverse?right:left,a,kind,'기호 앞뒤에서 가장 가까운 구간',a.state);
+          if(!vertical||right?.role!=='세로 연결'||!right.direction)link(a,reverse?left:right,kind,'기호 앞뒤에서 가장 가까운 구간',a.state);
+          if(vertical&&after.some(words))link(a,after.find(words),'연결 문구','수직 방향 기호 옆의 문구','candidate');
+          const above=closest(a,prior,0);
+          if(above&&a.kind==='line'&&!vertical)link(above.items[0],a,'연결 표식','연결선 위의 그림','candidate');
+          if(a.role==='연결선'){
+            const label=closest(a,(byLine.get(i+1)||[]).filter(words),0);
+            if(label)link(a,label,'연결 문구','선 바로 아래 겹치는 문구','candidate');
+          }
+          continue;
+        }
+        if(a.kind==='space'&&a.role==='그림 내부'){a.group=prev?.group;continue}
+        if(!words(a)||a.group!=null)continue;
+        const inRow=closest(a,row,10);
+        let over=closest(a,prior,3);
+        if(!over&&earlier.length){
+          const anchor=closest(a,(byLine.get(i-1)||[]).filter(b=>words(b)&&b.group!=null),1);
+          if(anchor)over=earlier.find(b=>b.group===anchor.group);
+        }
+        const parent=over&&(!inRow||distance(a,over)<distance(a,inRow))?over:inRow;
+        if(parent){
+          a.group=parent.group;
+          const relation=parent===over?'아래 문구':'옆 문구';
+          if(a.kind==='text'&&a.role==='문구')a.role=relation;
+          link(parent.items[0],a,relation,'그림 경계와 가까운 정렬 위치','candidate');
+        }
+      }
+    }
+    return scene;
+  }
+  return Object.freeze({analyze});
+})();
+
 const DiaryStructureV5=(()=>{
 'use strict';
 let impl,displayCells;
@@ -2595,7 +2901,24 @@ function scanRows(s){
  r.a.push({k,p,e,why,q})
  }
 function group(i,j,k,note){groups.push({i,j,k,note})}
- for(let b of md.parse(s,{})){
+ // Mask only the first character of a wave candidate for the Markdown
+ // parser. Keep the original rows and UTF-16 offsets for every other pass.
+ // A real closer may be much longer than its opener.
+ const trailing=/^([ \t]*(?:>[ \t]?)*)(~{3,})(.*)$/;
+ let cleaned=null,opening=0;
+ for(const r of rows){
+   const m=r.t.match(trailing);
+   if(!m)continue;
+   const info=m[3].trim(),size=m[2].length;
+   if(!info&&opening&&size>=opening){opening=0;continue}
+   if(!info.includes('~')&&(info||size<=6))opening=size;
+   if(info.includes('~')||!info&&size>6){
+     const p=m[1].length;
+     (cleaned??=rows.map(x=>x.t+x.nl))[r.i]=r.t.slice(0,p)+'·'+r.t.slice(p+1)+r.nl;
+     mark(r,'물결 무늬',p,r.t.trimEnd().length,'긴 반복 또는 간격을 둔 물결. 코드 시작 보류',true)
+   }
+ }
+ for(let b of md.parse(cleaned?cleaned.join(''):s,{})){
  if(!b.map||b.type==='inline'||b.type==='paragraph_open'||!rows[b.map[0]])continue
  let [i,end]=b.map,j=Math.min(rows.length,end)-1
  if(b.type==='fence'){
@@ -2869,6 +3192,9 @@ function classify(s){
  function consider(r,a,scope){
  let raw=txt(a),i=r.i,w=trim(a);if(!raw.trim()||has(r,'숨김 표기')||has(r,'코드 경계')||has(r,'이미지 문법'))return
  let s=txt(w),begin=w.p,end=w.e,cut=end,tail=end,code=false,aux=[],extra=[]
+ // Adjacent short headings and checklist entries do not form a drawing.
+ // Require a content cue so a star, hash or slash in a drawing can remain ink.
+ if(/^(?:>\s*)*(?:#{1,6}\s+(?=.*[\p{L}\p{N}])|(?:[-+*]|\d+[.)])\s+(?:\[[ xXvV✓✔✗☑]\]|[☐☑☒□])(?:\s|$)|[*_~]{1,3}[\p{L}\p{N}])/u.test(s))return
  if(/^(\x60+).+\1/.test(s)){
  let tok=md.parseInline(s,{})[0]?.children?.[0]
  if(tok?.type==='code_inline'){let n=tok.markup.length,y=s.indexOf(tok.markup,n);if(y>n){begin+=n;cut=w.p+y;tail=cut+n;code=true}}
@@ -2895,7 +3221,11 @@ function classify(s){
  for(let m of s.matchAll(/\s{2,}|\s+(?=[(（*<“"])/gu)){
  let l=s.slice(0,m.index),right=s.slice(m.index+m[0].length)
  if(!shape(part(r,begin,begin+m.index))&&!(multi&&/^['"“]/.test(right)))continue
+ if(/^([*#+~])\s/.test(l)&&right.startsWith(l[0])&&/^\S\s{2,}\S/.test(right))continue
  if(multi&&/^(?:[\[（(]|[~_\\\/])/u.test(right))continue
+ // A short core between matching arms is part of the surrounding
+ // drawing. Keep a following, separately spaced caption independent.
+ if(/^([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1(?=\s{2,}|$)/u.test(right))continue
  if(!/^(?:[^\p{L}\p{N}]{0,8})[\p{L}\p{N}]{2}/u.test(right)&&!/^["“][A-Za-z]/u.test(right))continue
  if(/^[\p{Extended_Pictographic}\uFE0F\s]+$/u.test(l)&&!/[★☆]/.test(l))continue
  cut=begin+m.index;tail=cut+m[0].length;gutter=width(m[0]);break
@@ -2905,7 +3235,9 @@ function classify(s){
  }}
  let left=trim(part(r,begin,cut)),x=txt(left)
  let border=/^[|│]\s+.{1,28}\s+[|│]$/.test(x)&&[rows[i-1],rows[i+1]].some(o=>o&&/^\s*[|│].*[|│]\s*$/.test(o.t))
- if(!geom&&!shape(left)&&!border&&!/^[_]{3,}$/.test(x))return
+ if(code&&!border&&/[\p{L}\p{N}]{2}/u.test(x)&&!/[│┃║█▓▒░]/u.test(x))return
+ const arms=/([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1$/u.test(x)
+ if(!geom&&!shape(left)&&!border&&!/^[_]{3,}$/.test(x)&&!(arms&&shape(part(r,begin,begin+x.search(/[*#_~][-=─━]{2,}[\p{L}\p{N}]/u)))))return
  if(!geom&&!code&&/^\s*(?:[-*•]\s+)?[\p{L}]{2}/u.test(x)&&!/^z{2,}\s/i.test(x))return
  if(/^[.:\-–—]+$/.test(x)&&!x.includes('.')||/^[(（][가-힣]+[）)]$/.test(x))return
  let A=(extra.length?extra:[left]).filter(a=>a.e>a.p),B=(aux.length?aux:[trim(part(r,tail,end))]).filter(a=>a.e>a.p)
@@ -3137,6 +3469,38 @@ function classify(s){
  }}
  for(let r of rows){
  if(r.a.some(a=>['여러 줄 괄호','그림','그림 옆 글'].includes(a.k)))r.a=r.a.filter(a=>a.k!=='일반 문자열')
+ const {t}=r;
+ if(has(r,'코드 경계')&&!r.a.some(a=>a.why==='닫는 기호')&&
+    features.rows[r.i].a.some(a=>a.why==='닫는 기호 미확인'))
+   mark(part(r),'검토','닫는 기호 미확인')
+ if(!has(r,'코드 경계')){
+   // Per-line backtick runs cannot pair across independent lines.
+   const ticks=t.includes('\x60')?[...t.matchAll(/\x60+/g)].filter(m=>t[m.index-1]!=='\\'):[];
+   const next=new Map(),ends=[];
+   for(let k=ticks.length-1;k>=0;k--){
+     const v=ticks[k][0];ends[k]=next.get(v);next.set(v,k);
+   }
+   for(let k=0;k<ticks.length;k++)if(ends[k]!=null){
+     const p=ticks[k].index,n=ticks[k][0].length,e=ticks[ends[k]].index+n;
+     if(!t.slice(p+n,e-n).trim()||r.a.some(a=>a.k==='그림'&&p<a.e&&e>a.p))continue;
+     mark(part(r,p,e),'인라인 코드','같은 행에서 같은 길이의 백틱이 짝을 이룸',false);
+     k=ends[k];
+   }
+   for(const m of t.matchAll(/<s>[^<>\r\n]+<\/s>|~~[^~\r\n]+~~|(?:[\u0335\u0336]?(?:[\p{L}\p{N}][\u0335\u0336])+)(?:[ \t][\u0335\u0336]?(?:[\p{L}\p{N}][\u0335\u0336])+)*|█{2,}/gu)){
+     const p=m.index,e=p+m[0].length,first=m[0][0];
+     if(t[p-1]==='\\'||r.a.some(a=>['카오모지','인라인 코드'].includes(a.k)&&a.p<e&&a.e>p))continue;
+     if(first==='█')mark(part(r,p,e),'가림 표기','연속 블록. 도형이나 상태 표시일 수 있음');
+     else if(first==='<'||first==='~'){
+       if(!/[\p{L}\p{N}]/u.test(m[0].slice(first==='<'?3:2,first==='<'?-4:-2)))continue;
+       mark(part(r,p,e),'서식 취소선',first==='<'?'속성 없는 s 태그 한 쌍':'본문 양쪽의 이중 물결');
+     }else mark(part(r,p,e),'결합 취소선','글자에 결합된 가로 덧줄',false);
+   }
+ }
+ if(r.art){
+   const ink=r.a.filter(a=>a.k==='그림');
+   r.a=r.a.filter(a=>!(a.k==='강조 기호'&&ink.some(b=>a.p>=b.p&&a.e<=b.e)&&
+      /^([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1$/u.test(t.slice(a.p,a.e))));
+ }
  r.k=[...new Set(r.a.map(a=>a.k))]
  }
 
@@ -3147,13 +3511,19 @@ function classify(s){
 return s=>{
   try {
     const {rows,rels,groups,tags}=classify(s);
-    return {version:'5.0-extract.1',rows:rows.map(({i,x,t,nl,a,k})=>({i,x,length:t.length,breakLength:nl.length,a,k})),rels,groups,tags};
+    return {version:'5.1',rows:rows.map(({i,x,t,nl,a,k})=>({i,x,length:t.length,breakLength:nl.length,a,k})),rels,groups,tags};
   } finally { widths.clear(); emojiSet.clear(); }
 };
 }
 function analyze(text){
  if(typeof text!=='string')throw TypeError('text');
- return (impl??=initialize())(text);
+ const result=(impl??=initialize())(text);
+ // Split-only callers never need to materialize the scene graph.
+ let scenes;
+ Object.defineProperty(result,'scenes',{enumerable:true,get(){
+   return scenes??=DiaryScenes.analyze(text,result.rows,result.rels);
+ }});
+ return result;
 }
 return Object.freeze({analyze,cells:t=>displayCells(t)});
 function createLocalDependencies(){
@@ -5731,7 +6101,7 @@ const DiaryTypeset=(()=>{
       const a=v.rows[i],b=v.rows[j],paired=j>i&&b.a.some(x=>x.k==='코드 경계'&&x.why==='닫는 기호');
       const opening=text.slice(a.x,a.x+a.length).match(fence);
       const info=opening?.[2].trim()||'';
-      if(!opening||opening[1][0]==='~'&&(opening[1].length>6||info.includes('~')))return null;
+      if(!opening)return null;
       return {start:a.x,inside:a.x+a.length+a.breakLength,stop:paired?b.x:b.x+b.length+b.breakLength,
         end:b.x+b.length,paired,info};
     }).filter(Boolean);
@@ -5745,8 +6115,12 @@ const DiaryTypeset=(()=>{
       const generic=/^(?:text|plain(?:text)?|txt|md|markdown)?$/i.test(g.info);
       const outer=g.paired&&label?.[key]>=g.start&&content.at(-1)?.[key]<=g.end&&
         (generic||retained||/일기|diary|journal/i.test(g.info));
+      const fenceInfo={source:key==='source'?'원응답':'본문',start:g.start,end:g.end,
+        paired:g.paired,mode:outer?'outer':'code',state:g.paired?'확정':'보류',
+        why:outer?'본문 전체를 감싸는 바깥 서식':g.paired?'유효한 시작과 끝을 확인':'닫는 기호 미확인 · 원형 보호'};
       for(;cursor<rows.length&&rows[cursor][key]<=g.end;cursor++){
         const r=rows[cursor],p=r[key];
+        r.fenceInfo=fenceInfo;
         if(p>=g.inside&&p<g.stop){
           if(!outer)r.code=true;
           else r.wrapped=true;
@@ -5763,8 +6137,16 @@ const DiaryTypeset=(()=>{
   function protect(r){
     const {t}=r,mask=r.mask=new Uint8Array(t.length);
     function keep(p,e){check(Number.isInteger(p)&&Number.isInteger(e)&&p>=0&&p<=e&&e<=t.length);mask.fill(1,p,e)}
+    function guard(p,e,why){
+      keep(p,e);
+      (r.guards??=[]).push({p,e,why});
+    }
     for(const a of r.a){
       const v=t.slice(a.p,a.e);
+      if(a.k==='물결 무늬'&&!r.fenceInfo){
+        r.fenceInfo={source:'본문',start:r.x+a.p,end:r.x+a.e,state:'보류',mode:'pattern',paired:false,why:a.why};
+        guard(a.p,a.e,a.why);
+      }
       if(['이모지','카오모지','문자 이모티콘','점자·블록','별점','테두리'].includes(a.k)||
         a.k==='장식열'&&!/^(?:\*{3}|_{3})$/.test(v)||
         a.k==='괄호쌍'&&symbolArt(v)&&!/\p{L}{2}/u.test(v))keep(a.p,a.e);
@@ -5773,11 +6155,23 @@ const DiaryTypeset=(()=>{
     // Keep the picture side of A/B pairs without consuming the caption.
     for(const {p,e} of r.art){
       const v=t.slice(p,e);
+      // A drawing may start with a list marker or contain two apparent
+      // emphasis delimiters. Isolate its range, leaving real prose editable.
+      const arms=/([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1/u.test(v);
+      const marks=/^[ \t]*(?:[-+*]|#{1,6}|\d{1,9}[.)])[ \t]+(?=\S)/.test(v);
+      const lineArt=!/[\p{L}\p{N}]{2}/u.test(v)&&!rule.test(v.trim())&&
+        /[\\\/()·★☆*~|^_]/u.test(v)&&!/^(\*{1,3}|_{1,3}|~~)\S+\1$/u.test(v);
+      if(arms||lineArt||marks&&/(?:~{4,}|_{4,}|[\/\\][ \t]{3,}[\/\\])/.test(v)){
+        guard(p,e,'인접한 그림의 기호 보호');
+        if(!t.slice(0,p).trim()&&!t.slice(e).trim())r.drawing=true;
+        else if(r.beside)r.fragments.push({p,e});
+        continue;
+      }
       if(!symbolArt(v)&&(!r.beside||/^[ \t>]*[*_~\x60]{1,3}[\p{L}\p{N}]/u.test(v)))continue;
       if(!r.beside&&/[\p{L}\p{N}]/u.test(v)&&/[*_~]{1,3}[^*_~]+[*_~]{1,3}/.test(v)&&!/[│┃║]/.test(v))continue;
       if(/^(?:[ \t]*>[ \t]?)*\s*(?:#{1,6}|[-+*]|\d+[.)])\s+\S/.test(v)&&/\p{L}/u.test(v))continue;
       if(/\p{L}{2}/u.test(v)&&!r.beside&&!/[\u2500-\u259f\u2800-\u28ff]/u.test(v))continue;
-      keep(p,e);
+      guard(p,e,'그림 영역의 형태 유지');
       if(!t.slice(0,p).replace(/^[ \t>]+/,'').trim()&&!t.slice(e).trim())r.drawing=true;
       else if(r.beside&&e>p)r.fragments.push({p,e});
     }
@@ -5785,6 +6179,11 @@ const DiaryTypeset=(()=>{
       if(!/[\p{L}\p{N}]{2}/u.test(m[0])&&/[*_~^<>;ಠ]/.test(m[0]))keep(m.index,m.index+m[0].length);
     }
     for(const m of t.matchAll(/\\[*_~\x60]|[*_~]{4,}/g))keep(m.index,m.index+m[0].length);
+    for(const {p,e} of r.sceneInk||[]){
+      const s=t.slice(p,e);
+      if(!/([*#_~])([-=─━]{2,})[\p{L}\p{N}]{1,4}\2\1|[\\\/_~]{4,}/u.test(s))continue;
+      if(!r.guards?.some(a=>a.p<=p&&a.e>=e))guard(p,e,'장면의 확정 그림 조각');
+    }
     if(r.table||r.decor)keep(0,t.length);
   }
 
@@ -5800,7 +6199,7 @@ const DiaryTypeset=(()=>{
       if(next.has(v))pairs.set(i,next.get(v));
       next.set(v,i);
     }
-    const stack=[];
+    const stack=[],literal=[];
     for(let i=0;i<runs.length;i++){
       const m=runs[i],v=m[0],p=m.index,e=p+v.length,c=v[0];
       if(c==='\x60'){
@@ -5809,6 +6208,7 @@ const DiaryTypeset=(()=>{
         const stop=runs[i].index,inside=t.slice(e,stop);
         if(!inside.trim()||symbolArt(inside)||r.art.some(a=>a.p<stop&&a.e>e&&r.beside))continue;
         events.push({p,e,html:'<code>'},{p:stop,e:stop+v.length,html:'</code>'});
+        literal.push({p,e:stop+v.length});
         continue;
       }
       if(c==='~'&&v.length!==2||v.length>3)continue;
@@ -5828,6 +6228,26 @@ const DiaryTypeset=(()=>{
         at+=n;
       }
     }
+    const spans=r.a.filter(a=>a.p>=r.begin&&['서식 취소선','결합 취소선','가림 표기'].includes(a.k));
+    for(const {p,e,k} of spans){
+      const s=t.slice(p,e);
+      if(k==='서식 취소선'&&!s.startsWith('<s>'))continue;
+      if(r.guards?.some(a=>a.p<e&&a.e>p)||literal.some(a=>a.p<e&&a.e>p))continue;
+      if(events.some(a=>a.p<e&&a.e>p))continue;
+      if(k==='서식 취소선'){
+        // Never interpolate the source as markup. Only the literal pair
+        // <s> ... </s> is recognized, with all content escaped as usual.
+        events.push({p,e:p+3,html:'<s>'},{p:e-4,e,html:'</s>'});
+      }else if(k==='결합 취소선'){
+        events.push({p,e:p,html:'<s>'});
+        for(const m of s.matchAll(/[\u0335\u0336]/g)){
+          events.push({p:p+m.index,e:p+m.index+1,html:''});
+        }
+        events.push({p:e,e,html:'</s>'});
+      }else if(s.length<=8&&!/[\[░▒▓]/.test(t[p-1]||'')&&!/[\]░▒▓]/.test(t[e]||'')){
+        events.push({p,e:p,html:'<span class="inkRun">'},{p:e,e,html:'</span>'});
+      }
+    }
     let end=r.begin;
     for(const {p,e} of r.fragments.sort((a,b)=>a.p-b.p)){
       if(p<end)continue;
@@ -5839,11 +6259,12 @@ const DiaryTypeset=(()=>{
   const cell=(r,p,e)=>{
     const t=r.t.slice(p,e),a=r.a.filter(x=>x.p>=p&&x.e<=e)
       .map(x=>({...x,p:x.p-p,e:x.e-p}));
-    const c={t,a,art:[],fragments:[],begin:0};
+    const local=range=>range?.filter(x=>x.p>=p&&x.e<=e).map(x=>({p:x.p-p,e:x.e-p}));
+    const c={t,a,art:local(r.art)||[],sceneInk:local(r.sceneInk),fragments:[],begin:0};
     protect(c);
     const list=t.match(/^([ \u3000]*)(?:([-+*•▪●]|\d{1,9}[.)]) +)?(\[[ xXvV✓✔✗☑]\]|[☐☑☒□])(?: +|$)/)||
       t.match(/^([ \u3000]*)([-+*•▪●]|\d{1,9}[.)]) +(?=\S)/);
-    if(list){
+    if(list&&!c.guards?.some(x=>x.p<list[0].length)){
       c.begin=list[0].length;
       c.marker=list[3]?(/^\[ \]$|^[☐□]$/.test(list[3])?'☐':/✗|☒/.test(list[3])?'☒':'☑'):
         /^\d/.test(list[2])?list[2]:'•';
@@ -6369,7 +6790,101 @@ const DiaryTypeset=(()=>{
   }
   // Build display fragments in original UTF-16 coordinates. Nothing here
   // changes the V5 rows, the split, or the text saved in the library.
+  // Only split at a matched frame and a visible gutter. A suffix must
+  // belong to exactly one output range, including the last corner's note.
+  function panels(rows){
+    for(let i=0;i+2<rows.length;i++){
+      const r=rows[i],top=r.t.trimEnd();
+      if(r.flow||r.grid||r.code||r.divider||r.depth||r.boundary)continue;
+      // Independently backticked lines sometimes form one panel. Require
+      // matching rails and walls, keeping the closing note outside the ink.
+      const rail=top.match(/^\s*\x60([=-]{4,})\x60$/u);
+      if(rail){
+        const parts=[];
+        for(let j=i;j<rows.length&&j<=i+24;j++){
+          const row=rows[j];
+          if(row.flow||row.grid||row.code||row.divider||row.depth||row.boundary)break;
+          const m=row.t.match(/^(\s*)\x60([^\x60]+)\x60(\s*)(.*)$/u);
+          if(!m)break;
+          const p=m[1].length+1,e=p+m[2].length;
+          const ink={p,e};
+          if(j>i+1&&m[2]===rail[1]){
+            if(m[4]&&(!m[3]||!/\p{L}/u.test(m[4])))break;
+            parts.push({ink,content:m[4]?cell(row,e+1+m[3].length,row.t.trimEnd().length):null});
+            parts.forEach((part,k)=>rows[i+k].flow={type:'figure',first:i,last:j,dir:'right',...part});
+            i=j;break;
+          }
+          if(m[4]||j!==i&&!/^\|{1,2}[^|]+\|{1,2}$/u.test(m[2]))break;
+          parts.push({ink});
+        }
+        continue;
+      }
+      const side=top.match(/^(\s*)([┌╔┏╭])([─═━]{4,})([┐╗┓╮])$/u);
+      if(side){
+        const shape={'┌':'─┐│└┘','╔':'═╗║╚╝','┏':'━┓┃┗┛','╭':'─╮│╰╯'}[side[2]];
+        const [rail,right,wall,bottom,end]=shape;
+        if(right!==side[4]||rail.repeat(side[3].length)!==side[3])continue;
+        const parts=[{ink:{p:side[1].length,e:top.length}}];
+        let closed=false,arrow=false,j=i+1;
+        for(;j<rows.length&&j<=i+12;j++){
+          const row=rows[j],t=row.t;
+          if(row.code||row.depth||row.boundary||row.flow||row.grid||row.divider||!t.startsWith(side[1]))break;
+          const p=side[1].length,last=t.startsWith(bottom+side[3]+end,p);
+          const e=last?top.length:t.indexOf(wall,p+1)+1;
+          if(!last&&(t[p]!==wall||e<=p+2))break;
+          const suffix=t.slice(e),part={ink:{p,e}};
+          if(suffix.trim()){
+            if(!/^\s{2,}/.test(suffix)||!/\p{L}/u.test(suffix)||/[│┃║└┌╔╚]/u.test(suffix))break;
+            if(/^\s*(?:<[-=]+|←|⇐)/.test(suffix))arrow=true;
+            part.content=cell(row,t.length-suffix.trimStart().length,t.trimEnd().length);
+          }
+          parts.push(part);
+          if(last){closed=true;break}
+        }
+        if(closed&&arrow){
+          parts.forEach((part,k)=>rows[i+k].flow={type:'figure',first:i,last:j,dir:'right',...part});
+          i=j;
+        }
+        continue;
+      }
+      // Closed ASCII frame with a single illustrated note. Require both
+      // the arrow and a stable empty column between strokes and prose.
+      if(!/^\s*\+-{8,}\+$/.test(top))continue;
+      const block=[];
+      let j=i+1;
+      for(;j<rows.length&&j<=i+18;j++){
+        const row=rows[j];
+        if(row.code||row.depth||row.boundary||row.flow||row.grid||row.divider)break;
+        if(row.t.trimEnd()===top)break;
+        const m=row.t.match(/^(\s*\|)([^|]*)\|\s*$/u);
+        if(!m)break;
+        block.push({row,p:m[1].length,e:m[1].length+m[2].trimEnd().length,inner:m[2].trimEnd()});
+      }
+      if(rows[j]?.t.trimEnd()!==top||rows[j].code||rows[j].grid||rows[j].flow||rows[j].boundary||
+         rows[j].divider||rows[j].depth||block.length<3||j!==i+block.length+1)continue;
+      const title=/^\s*\[.+\]\s*$/.test(block[0].inner)?1:0;
+      const marks=block.slice(title).flatMap(({inner})=>[...inner.matchAll(/(?<=\s{2})(?:<-+|←)\s+(?=\p{L})/gu)]);
+      if(marks.length!==1)continue;
+      const cut=marks[0].index;
+      const bits=block.slice(title).map(({row,p,e,inner})=>{
+        const a=inner.slice(0,cut),b=inner.slice(cut);
+        if(!a.trim()||/\p{L}{2}/u.test(a)||!/[\\\/()_.\x60'-]/.test(a)||
+           b&&(!/\s{2}$/.test(a)||!/\p{L}/u.test(b)))return null;
+        return {ink:{p,e:p+a.trimEnd().length},content:b?cell(row,p+cut+b.length-b.trimStart().length,e):null};
+      });
+      if(bits.includes(null))continue;
+      const props={type:'box',frame:'+',first:i,last:j};
+      rows[i].flow={...props};rows[j].flow={...props};
+      if(title){
+        const {row,p,e}=block[0];
+        row.flow={...props,title:true,content:cell(row,p,e)};
+      }
+      bits.forEach((bit,k)=>block[k+title].row.flow={...props,inside:{last:j-1},dir:'right',...bit});
+      i=j;
+    }
+  }
   function compose(rows,v){
+    panels(rows);
     const frames={'╔':'═╗║╠╣╚╝','┌':'─┐│├┤└┘','┏':'━┓┃┣┫┗┛','╭':'─╮│├┤╰╯'};
     const reasons=(a,b,why)=>{
       for(let i=a;i<=b;i++)if(!rows[i].flow&&!rows[i].grid&&!rows[i].divider)rows[i].hold??=why;
@@ -6401,7 +6916,11 @@ const DiaryTypeset=(()=>{
         // prose. A connector between short labels may be a diagram.
         const bullet=/^(?:->|→|[•●▪])\s+\S/.test(trim)&&/\p{L}{3}/u.test(trim);
         const title=j===i+1&&/(?:[A-Z] ){3}/.test(trim)&&!/[a-z]|\d{2}/.test(trim);
-        if(/[\u2500-\u259f\u2800-\u28ff|←↔↑↓↗↘↙↖\t\x60\\]|<-|\u3000{2}/u.test(trim)||t.includes('\t')||
+        // A stroke wholly inside a face is not a cell separator.
+        let shape=t;
+        for(const a of row.a)if(a.k==='카오모지'&&a.p>=p&&a.e<=p+t.length&&a.e-a.p<24)
+          shape=shape.slice(0,a.p-p)+'o'.repeat(a.e-a.p)+shape.slice(a.e-p);
+        if(/[\u2500-\u259f\u2800-\u28ff|←↔↑↓↗↘↙↖\t\x60\\]|<-|\u3000{2}/u.test(shape.trim())||t.includes('\t')||
            !title&&/ {3,}/.test(trim)||!bullet&&/→|->/.test(trim))
           why='내부 구획·연결선 또는 열 정렬';
         if(covered.has(j)||trim&&!/[\p{L}\p{N}]/u.test(trim))why='그림 또는 도식';
@@ -6530,6 +7049,10 @@ const DiaryTypeset=(()=>{
       if(k==='장식 구역')for(const a of A)rows[a.i].decor=true;
     }
     const original=project(card,text,rows);
+    for(const scene of v.scenes||[])for(const a of scene.parts){
+      if(a.protect&&a.kind==='art'&&a.state==='confirmed')
+        (rows[a.i].sceneInk??=[]).push(a);
+    }
     if(original.length)applyFences(rows,original,'source');
     // A longer outer fence can contain genuine inner fences. Never let a
     // leftover run inside an already identified code block reopen the rest.
@@ -6565,9 +7088,10 @@ const DiaryTypeset=(()=>{
         const heading=line.match(/^(#{1,6})[ \t]+(?=\S)/);
         const list=line.match(/^([ \t]*)(?:([-+*•▪●]|\d{1,9}[.)])[ \t]+)?(\[[ xXvV✓✔✗☑]\]|[☐☑☒□])(?:[ \t]+|$)/)||
           line.match(/^([ \t]*)([-+*•▪●]|\d{1,9}[.)])[ \t]+(?=\S)/);
-        if(heading){
+        const protectedLead=(heading||list)&&r.guards?.some(a=>a.p<r.begin+(heading||list)[0].length&&a.e>r.begin);
+        if(heading&&!protectedLead){
           r.kind='heading';r.level=heading[1].length;r.begin+=heading[0].length;
-        }else if(list){
+        }else if(list&&!protectedLead){
           r.kind='item';r.indent=Math.min(3,list[1].replaceAll('\t','    ').length);
           r.marker=list[3]?(/^\[ \]$|^[☐□]$/.test(list[3])?'☐':/✗|☒/.test(list[3])?'☒':'☑'):
             /^\d/.test(list[2])?list[2]:'•';
@@ -6584,8 +7108,13 @@ const DiaryTypeset=(()=>{
     finishGroups(rows);
     editProse(rows,v);
     for(const r of rows){
-      if(r.code&&!r.beside&&(r.drawing||r.table||symbolArt(r.t.trim())))r.fixed=true;
-      delete r.mask;delete r.a;delete r.fragments;
+      if(r.code){
+        const arrowNote=/^\s*[─━-]{2,}>[ \t]+[^│|┃║]*\p{L}{2}[^│|┃║]*$/u.test(r.t)&&
+          (r.t.match(/[\p{L}\p{N}]/gu)||[]).length>=10;
+        const wall=/^\s*[│┃║|].*[│┃║|]\s*$|^\s*_{5,}\s*$|^\s*█{3,}\s*$/u.test(r.t);
+        if(wall||!arrowNote&&!r.beside&&(r.drawing||r.table||symbolArt(r.t.trim())))r.fixed=true;
+      }
+      delete r.mask;delete r.a;delete r.fragments;delete r.sceneInk;
     }
     if(key&&key.body===text)plans.set(key,rows);
     return rows;
@@ -6701,7 +7230,7 @@ const DiaryTypeset=(()=>{
   }
   // Join the two V5 coordinate systems without re-splitting or persisting a view.
   function examine(card,view){
-    const text=card.piece.body,rows=plan(card,text),v=structure(text);
+    const text=card.piece.body,rows=plan(card,text),v=describe(structure(text));
     const links=rows.map(()=>[]);
     for(const rel of v.rels){
       const seen=new Set();
@@ -6753,7 +7282,61 @@ const DiaryTypeset=(()=>{
       return {r,local:v.rows[i],links:links[i],source,applied};
     });
   }
-  return {structure,plan,render,examine};
+  // Project scene geometry only in developer views. Structural hints used by
+  // splitting and author recognition stay independent of display layers.
+  function describe(v){
+    if(!v.scenes?.length)return v;
+    const rows=v.rows.map(r=>({...r,a:r.a.slice(),k:r.k.slice()}));
+    const groups=v.groups.slice(),rels=v.rels.slice(),tags=new Set(v.tags);
+    const kinds={art:'그림 조각',face:'장면 표정',emoji:'장면 이모지',label:'장면 문구',
+      text:'장면 글',operator:'관계 기호',frame:'장면 테두리',line:'장면 선',space:'정렬 공백'};
+    const status=s=>s==='confirmed'?'확정':s==='held'?'보류':'후보';
+    function mark({i,p,e},k,state,why){
+      const r=rows[i];
+      r.a.push({p,e,k,q:state!=='confirmed',why:status(state)+' · '+why});
+      if(!r.k.includes(k))r.k.push(k);
+      tags.add(k);
+    }
+    const pos=({i,p,e})=>({i,p,e});
+    for(const s of v.scenes){
+      const byId=new Map(),members=new Map(),A=[],B=[];
+      const note=status(s.state)+' · '+s.why;
+      for(const t of s.parts){
+        byId.set(t.id,t);
+        const k=kinds[t.kind]||'장면 요소';
+        const direction=({left:'왼쪽',right:'오른쪽',up:'위',down:'아래',both:'양방향'})[t.direction];
+        const why=t.role+(direction?' · '+direction:'')+' · '+t.why+' · 표시 열 '+t.left+'–'+t.right+
+          (t.group!=null?' · 묶음 '+t.group:'')+(t.protect?' · 형태 보존':'');
+        mark(t,k,t.state,why);
+        if(t.kind==='space')continue;
+        (t.protect?A:B).push(pos(t));
+        if(t.group!=null){
+          if(!members.has(t.group))members.set(t.group,[]);
+          members.get(t.group).push(t);
+        }
+      }
+      for(let i=s.first;i<=s.last;i++)if(rows[i].length)
+        mark({i,p:0,e:rows[i].length},'장면',s.state,s.why);
+      const zone='장면 '+(s.id+1);
+      groups.push({i:s.first,j:s.last,k:'장면',note});
+      rels.push({i:s.first,j:s.last,k:'장면',A,B,why:note,zone});
+      for(const [id,parts] of members){
+        const ink=parts.filter(t=>t.protect),copy=parts.filter(t=>!t.protect);
+        if(parts.length<2||!ink.length)continue;
+        rels.push({k:'장면 소속',i:parts[0].i,j:parts.at(-1).i,A:ink.map(pos),B:copy.map(pos),
+          why:zone+' · 묶음 '+id+' · 같은 요소에 속하는 조각',zone});
+      }
+      for(const link of s.links){
+        const a=byId.get(link.from),b=byId.get(link.to);
+        if(!a||!b)continue;
+        rels.push({k:'장면 연결',i:Math.min(a.i,b.i),j:Math.max(a.i,b.i),A:[pos(a)],B:[pos(b)],
+          why:status(link.state)+' · '+link.kind+' · '+link.why,zone});
+      }
+    }
+    groups.sort((a,b)=>a.i-b.i);
+    return {...v,rows,groups,rels,tags:[...tags]};
+  }
+  return {structure,plan,render,examine,describe};
 })();
 
 
@@ -6924,7 +7507,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.6.2',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.6.3',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8044,7 +8627,7 @@ const DiaryTypeset=(()=>{
     width.value=state.width;
     width.onchange=()=>{state.width=+width.value;layout()};
     const actual=line(result.head,'small','');
-    const indices=new Map(),colors=new Set(['그림','그림 옆 글','부분 그림','카오모지','테두리','표 후보','장식 구역']);
+    const indices=new Map(),colors=new Set(['장면','그림 조각','장면 문구','관계 기호','그림','그림 옆 글','부분 그림','카오모지','테두리','표 후보','장식 구역']);
     function numbered(pane,i,x){
       const row=block(pane.content,'pRow');
       row.dataset.at=x;
@@ -8163,19 +8746,55 @@ const DiaryTypeset=(()=>{
     const span=(a,b)=>'['+a+', '+b+')';
     function metrics(){
       const el=details.querySelector('.pMeasure');
-      if(!el||!visible(result))return;
-      const row=peers.get(data[place.selected].r.x)?.[0],grid=row?.closest('.rGrid');
+      if(!el||!visible(result)||place.selected<0)return;
+      const peersHere=peers.get(data[place.selected].r.x)||[];
+      const row=peersHere[0],grid=row?.closest('.rGrid'),fig=row?.closest('.figure');
+      const info=['본문 폭 '+result.content.clientWidth+'px'];
+      if(!row){el.textContent=info[0]+' · 독립 표시 행 없음';return}
       if(grid){
         const cells=grid.querySelector('.gBand:not(.gHead)')?.querySelectorAll('.gCell');
-        if(cells?.length>=2)el.textContent=(cells[0].offsetTop===cells[1].offsetTop?'열 나란히':'항목별 세로 배치')+
-          ' · 실제 '+grid.clientWidth+'px';
-        return;
+        if(cells?.length>=2)info.push(cells[0].offsetTop===cells[1].offsetTop?'열 나란히':'항목별 세로 배치');
       }
-      const ink=peers.get(data[place.selected].r.x)?.[0].closest('.figure')?.firstElementChild;
-      if(!ink)return;
-      const side=ink.parentElement.classList.contains('side');
-      const mode=!ink.nextElementSibling?'독립 그림':side?'좌우 배치':'상하 배치';
-      el.textContent=mode+' · '+(ink.style.fontSize?'축소':'원래 크기')+' · '+ink.offsetWidth+' × '+ink.offsetHeight+'px · '+parseFloat(getComputedStyle(ink).fontSize).toFixed(1)+'px';
+      if(fig)info.push(!fig.firstElementChild.nextElementSibling?'독립 그림':fig.classList.contains('side')?'좌우 배치':'상하 배치');
+      const base=parseFloat(getComputedStyle(result.content).fontSize);
+      let small=false,over=false;
+      for(const node of peersHere){
+        const size=parseFloat(getComputedStyle(node).fontSize);
+        const label=node.closest('.ink')?'그림':node.closest('.legend')?'설명':'표시';
+        const text=label+' '+size.toFixed(1)+'px ('+Math.round(100*size/base)+'%)';
+        if(!info.includes(text))info.push(text);
+        small||=size<=10&&/\S/.test(node.textContent);
+        over||=node.scrollWidth>node.clientWidth+1&&node.clientWidth>0;
+      }
+      if(small)info.push('축소 주의 · 10px 이하');
+      if(over)info.push('너비 초과 확인');
+      el.textContent=info.join(' · ');
+    }
+    function decisions(i,r){
+      block(details,'pMeasure','조판 결과를 열면 실측값을 표시합니다.');
+      metrics();
+      const f=r.fenceInfo;
+      if(f)block(details,'pMap',f.source+' 코드 경계 '+span(f.start,f.end)+' · '+f.state+' · '+
+        (f.paired?'닫힘':'닫힘 미확인')+' · '+f.why);
+      const steps=[];
+      const add=(a,label)=>{if(a.e>a.p)steps.push({...a,label})};
+      if(r.begin&&!r.flow&&!r.grid&&!r.sectionTitle)add({p:0,e:r.begin},'행 머리 변환');
+      for(const g of r.guards||[])add(g,'보호 · '+g.why);
+      const cells=r.grid?r.grid.parts:r.flow?[r.flow.content]:r.titleCell?[r.titleCell]:[r];
+      for(const c of cells){
+        if(!c)continue;
+        const x=c.p||0;
+        if(c!==r&&c.begin)add({p:x,e:x+c.begin},'셀 머리 변환');
+        for(const a of c.events||[]){
+          const label=({'<s>':'취소선','<em>':'기울임','<strong>':'굵게','<code>':'인라인 코드'})[a.html]||
+            (a.html?.startsWith('</')?'서식 끝':'서식 기호');
+          add({p:x+a.p,e:x+a.e},label);
+        }
+      }
+      if(!steps.length)return;
+      const box=block(details,'pRanges');
+      line(box,'span','서식 처리');
+      for(const a of steps)button(box,a.label+' '+span(a.p,a.e),()=>focusRange(i,a));
     }
     function explain(i){
       const {r,local,links,source,applied}=data[i];
@@ -8192,7 +8811,7 @@ const DiaryTypeset=(()=>{
         for(const [label,a] of [['그림',f.ink],[f.type==='box'?'내부 글':'옆 글',f.content]]){
           if(a)button(ranges,label+' '+span(a.p,a.e),()=>focusRange(i,a));
         }
-        if(f.type==='figure'||f.inside){block(details,'pMeasure','조판 결과를 열면 실측값을 표시합니다.');metrics()}
+
       }else if(r.grid||r.prose){
         const ranges=block(details,'pRanges');
         for(const a of (r.grid||r.prose).parts){
@@ -8207,8 +8826,9 @@ const DiaryTypeset=(()=>{
             }
           });
         }
-        if(r.grid){block(details,'pMeasure','조판 결과를 열면 실제 배치를 표시합니다.');metrics()}
+
       }else if(r.hold&&!r.divider)block(details,'pMap','재구성 보류 · '+r.hold);
+      decisions(i,r);
       const outside=source.a.filter(a=>['코드 경계','인용','블록 내부'].includes(a.k));
       if(outside.length)block(details,'pMap','응답 V5 · '+outside.map(a=>a.k+' '+span(a.p,a.e)+' '+a.why).join(' / '));
       const ranges=block(details,'pRanges');
@@ -8341,9 +8961,12 @@ const DiaryTypeset=(()=>{
       ?[{name:'본문 '+(i+1),value:s.labels.map(l=>l.label).join(' · ')}]:[])
   ];
   function drawV5(root,item,{result:out,map,prepared}){
+    out=DiaryTypeset.describe(out);
     // Adapted from Diary-Explorer-v5, presentation helpers only.
 const layers={'문자와 재료':['이모지','점자·블록','전각 문자열','전각 기호','장식 영문','결합 문자열','간격 문자'],'기호와 문자열':['카오모지','문자 이모티콘','괄호쌍','따옴표쌍','체크','별점','화살표','장식열','강조 기호','숫자 서식','항목명','번호 표지','구분자'],'영역과 구조':['독립 괄호행','그림','테두리','구분선','표 후보','목록','인용','도식','코드 경계','숨김 표기','이미지 문법','마크다운','일반 문자열'],'배치와 관계':['좌우 배치','왼쪽 구간','오른쪽 구간','다중 열','대응 후보','여러 줄 괄호','연속 문단','양끝 장식','구분선 사이','블록 내부'],'행 특징':['복수 문자 체계','빈 줄'],'검토 상태':['검토']}
 Object.assign(layers,{'부분과 소속':['칸','항목과 값','인명 후보','그림 옆 글','나란한 틀'],'연결 단서':['이어짐 후보','대응 보류']})
+layers['장면과 요소']=['장면','그림 조각','장면 표정','장면 이모지','장면 문구','장면 글','관계 기호','장면 테두리','장면 선','정렬 공백'];
+layers['서식 판별']=['가림 표기','결합 취소선','서식 취소선','인라인 코드','물결 무늬'];
 layers['영역 연결']=['부분 그림','여러 줄 인용','장식 구역','작성자 후보'];const kinds=Object.values(layers).flat(),layer=k=>Object.keys(layers).find(l=>layers[l].includes(k))
 const defs={
 '이모지':'emoji-regex가 찾은 그림문자. 얼굴을 기호로 조합한 카오모지와 별도로 기록합니다.',
@@ -8395,6 +9018,10 @@ const defs={
 
 
 Object.assign(defs,{'여러 줄 괄호':'한글 괄호가 다음 행들에서 닫히는 단서를 최대 여덟 행까지 찾습니다.','칸':'열 경계 사이에 놓인 하나의 행 조각입니다. 같은 열에서 여러 행을 연결할 수 있습니다.','항목과 값':'콜론 앞의 표기와 뒤의 내용을 구분합니다. 화자는 미정입니다.','인명 후보':'별점 앞의 어절, 간격 표기와 소유격, 서명 등의 단서입니다. 언급 인물과 작성자를 구분하지 않습니다.','그림 옆 글':'기호 배열과 같은 행에 있는 문구입니다. 그림과 원래 간격을 유지합니다.','나란한 틀':'하나의 행에 따로 닫힌 상단선이 여러 개 있습니다.','이어짐 후보':'반복된 조각이나 코드 경계를 가로지르는 괄호가 있습니다. 원문은 그대로 둡니다.','대응 보류':'표제와 경고가 구분되거나 괄호가 끊겨 연결 근거가 약합니다.','대응 후보':'같은 영역의 외국 문자와 한글 사이에 대응 가능성이 있습니다. 실제 의미는 미확정입니다.','표 후보':'분기된 상단선이나 반복되는 칸 구분 기호로 추정한 표입니다.','그림':'기호 위치와 이웃 행, 공백으로 추정한 그림 영역입니다.','연속 문단':'대응 후보 중 같은 쪽의 여러 행입니다.','다중 열':'그림 안의 기호 덩어리가 가로로 떨어져 있습니다.'})
+Object.assign(defs,{'장면':'그림과 문구, 연결 기호가 함께 놓인 범위입니다. 개별 요소를 선택해 소속과 근거를 확인하세요.',
+'정렬 공백':'그림 안쪽, 들여쓰기, 열과 설명 사이의 공백을 구분합니다. 실제 너비는 글꼴에 따라 달라집니다.',
+'그림 조각':'표시 열과 이웃 행의 정렬을 기준으로 묶은 범위입니다.',
+'관계 기호':'구성 요소 사이의 연산, 비교, 방향을 나타내는 기호입니다.'});
 const tone=k=>['체크','괄호쌍','목록'].includes(k)?'mint':['카오모지','그림','좌우 배치','화살표','테두리'].includes(k)?'purple':'blue'
 function tagName(k,r){
  if(k!=='대응 후보')return k
@@ -8425,7 +9052,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     const size=60;
     root.replaceChildren();
     const stats=el(root,'div','vstats');
-    for(const [k,n] of [['행',rows.length],['태그 종류',out.tags.length],['관계',out.rels.length],['묶음',out.groups.length]]){
+    for(const [k,n] of [['행',rows.length],['태그 종류',out.tags.length],['관계',out.rels.length],['묶음',out.groups.length],['장면',out.scenes.length]]){
       const x=el(stats,'span','');el(x,'b','',String(n));x.append(' '+k);
     }
     const tools=el(root,'div','vtools');
@@ -8537,7 +9164,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
       selected=i;cell=c;focus=null;
       const belongs=x=>!c||x.p<c.e&&c.p<x.e;
       const relations=(relIndex.get(i)||[]).filter(g=>[...g.A,...g.B].some(a=>a.i===i&&belongs(a)));
-      const rank=g=>g.k===filter.value?-2:g.k==='대응 후보'?-1:0;
+      const rank=g=>g.k===filter.value||layers['장면과 요소'].includes(filter.value)&&g.k.startsWith('장면')?-2:g.k==='대응 후보'?-1:0;
       relations.sort((a,b)=>rank(a)-rank(b));
       const preferred=group&&relations.find(g=>g.i===group.i&&g.j===group.j&&group.k.startsWith(g.k));
       active=preferred||relations[0]||null;
@@ -8561,8 +9188,8 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
           box.replaceChildren();
           const {A,B,k,why}=g;
           el(box,'div','vwhy',why);
-          const names=k.startsWith('대응')?['원문 쪽','한글 쪽']:k.includes('그림')?['그림','옆 글']:k==='항목과 값'?['앞 표기','내용']:k==='인명 후보'?['인명 범위','안쪽 인용']:k==='이어짐 후보'?['끊긴 곳','뒤쪽 단서']:['영역 A','영역 B'];
-          if(['그림','부분 그림','표 후보','나란한 틀','테두리','장식 구역'].includes(k)){
+          const names=k==='장면 연결'?['출발','도착']:k.startsWith('장면')?['형태 보존','함께 놓인 글과 기호']:k.startsWith('대응')?['원문 쪽','한글 쪽']:k.includes('그림')?['그림','옆 글']:k==='항목과 값'?['앞 표기','내용']:k==='인명 후보'?['인명 범위','안쪽 인용']:k==='이어짐 후보'?['끊긴 곳','뒤쪽 단서']:['영역 A','영역 B'];
+          if(k.startsWith('장면')||['그림','부분 그림','표 후보','나란한 틀','테두리','장식 구역'].includes(k)){
             const scene=el(box,'pre','vscene');
             for(const row of rows.slice(g.i,g.j+1)){
               const cells=row.cells||DiaryStructureV5.cells(row.t);
@@ -10110,7 +10737,7 @@ function extractCast(sources) {
     return {status:'ok',version:result.version,preparedLength:prepared.length,prepared:raw?prepared:undefined,
       map:map.runs.map(r=>subset(r,'start end type part sourceStart sourceEnd')),
       counts:tally(rows.flatMap(r=>r.a.map(a=>a.k))),groupCounts:tally(groups.map(g=>g.k)),
-      relationCounts:tally(rels.map(r=>r.k)),tags:result.tags,rows,groups,rels};
+      relationCounts:tally(rels.map(r=>r.k)),tags:result.tags,rows,groups,rels,scenes:result.scenes};
   }
   function nameLabel(value,raw){
     if(typeof value!=='string')return null;
@@ -10296,7 +10923,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.6.2',index:INDEX_FORMAT,structure:'5.0-extract.1',identity:'0.1.2'},
+      rules:{build:'0.6.3',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -10570,6 +11197,27 @@ function fit(app){
     }
     for(const g of groups)if(g.ratio<1)for(const el of g.lines)
       el.style.fontSize=Math.max(6,Math.floor(g.size*g.ratio*10)/10)+'px';
+    // scrollWidth can exclude the trailing code padding with overflowing
+    // text. Measure the actual glyph run against the inner width too.
+    const range=document.createRange();
+    function correction(el){
+      if(el.classList.contains('fixed')){
+        range.selectNodeContents(el);
+        const width=range.getBoundingClientRect().width,style=getComputedStyle(el);
+        const space=el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+        if(width>space-1)return Math.max(.5,(space-3)/width);
+      }
+      return el.scrollWidth>el.clientWidth?(el.clientWidth-2)/el.scrollWidth:1;
+    }
+    for(let pass=0;pass<3;pass++){
+      const changes=[];
+      for(const g of groups){
+        const ratio=g.lines.reduce((min,el)=>Math.min(min,correction(el)),1);
+        if(ratio<1)changes.push([g,Math.max(6,parseFloat(getComputedStyle(g.lines[0]).fontSize)*ratio)]);
+      }
+      if(!changes.length)break;
+      for(const [g,size] of changes)for(const el of g.lines)el.style.fontSize=size+'px';
+    }
   }finally{for(const el of lines)el.classList.remove('measuring')}
 }
 
@@ -10622,7 +11270,8 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 .prose :not(.code)+.code,.prose .code:first-child{padding-top:.48em;border-radius:.5em .5em 0 0}
 .prose .code:not(:has(+.code)){padding-bottom:.48em;border-radius:0 0 .5em .5em}
 .prose .art{font-size:.94em;line-height:1.25}
-.prose .measuring{white-space:pre}
+.prose [data-at].measuring{white-space:pre}
+.prose .inkRun{display:inline-block;white-space:nowrap;word-break:keep-all;overflow-wrap:normal;letter-spacing:0}
 .prose .frame{--stroke:1px solid;color:inherit;border-inline:var(--stroke);border-color:color-mix(in srgb,currentColor 62%,transparent);background:var(--tint);min-width:0}
 .prose .frame.double{--stroke:4px double}
 .prose .frame.heavy{--stroke:3px solid}
@@ -10737,7 +11386,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
     const shared=document.createElement('style');shared.textContent=bodyCSS;root.append(shared);
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.6.2',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.6.3',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
