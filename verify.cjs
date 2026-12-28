@@ -221,6 +221,60 @@ assert.ok(typeset('**앞** 🌙 **검색** 끝','검색').includes('<strong><mar
 assert.ok(typeset('**글**','**').includes('<mark>**</mark>'));
 assert.ok(typeset('글 **둘** 뒤','글 **둘** 뒤').includes('<mark>둘</mark>'));
 assert.ok(!typeset('<img src=x>\n<script>텍스트</script>').includes('<script>'));
+// Reflow keeps source offsets, including gaps that are hidden during normal reading.
+const frame=['╔══════╗','║ **비가** 내렸다. ║','╠══════╣','║   - [x] ~~기록~~ ║','║     ║','║     저녁 거리 ║','╚══════╝'].join('\r\n');
+const framed=typeset(frame);
+for(const s of ['frame double','<strong>비가</strong>','  ☑','<s>기록</s>','class="words"></div>','>    저녁 거리</div>'])
+ assert.ok(framed.includes(s),s);
+assert.equal(framed.match(/class="rail"/g).length,3);
+assert.ok(typeset(frame,'═').includes('<mark>═</mark>'));
+assert.ok(typeset(frame,'저녁').includes('<mark>저녁</mark>'));
+for(const body of [
+ frame.replace('내렸다. ║','내렸다.'),frame.replace('저녁 거리','서쪽 │ 동쪽'),
+ frame.replace('저녁 거리','┌───┐'),frame.replace('저녁 거리','서쪽 → 동쪽'),
+ '기록\n\x60\x60\x60js\n'+frame+'\n\x60\x60\x60\n끝'
+])assert.ok(!typeset(body).includes('frame double'));
+const side=['(\\_/)    **토끼 한 마리**','(•_•)    들판 위를 뛰어간다.','/ >🥕    당근도 한 개.'].join('\n');
+const paired=typeset(side,'토끼');
+assert.equal(paired.match(/class="stroke"/g).length,3);
+assert.ok(paired.includes('<strong><mark>토끼</mark> 한 마리</strong>'));
+assert.ok(paired.includes('data-from="'+side.indexOf('들판')+'"'));
+assert.ok(typeset(side,'    ').includes('literal'));
+assert.ok(!typeset('P.S. "A long thought today."\n(추신. "오늘은 정말 좋은 하루였다.")').includes('class="figure'));
+const arrows=typeset('    /\\_/\\\n   ( o.o )  <-- 얼굴\n    > ^ <   (고양이)\n    /   \\   <-- 다리');
+for(const n of [1,2])assert.equal(arrows.split('data-ref="'+n+'"').length,3);
+const steam=typeset('\x60   ( (  \x60\n\x60    ) ) \x60\n\x60  ........\x60\n\x60  |      |] \x60 *(향긋한 아침 커피)*');
+assert.equal(steam.match(/class="stroke"/g).length,4);
+assert.ok(steam.includes('<em>(향긋한 아침 커피)</em>')&&steam.includes('>    ) ) </div>'));
+// A single ink mark and its caption stay together even with no V5 drawing relation.
+for(const ink of ['╲╱╲╱╲╱','██████']){
+ const note=typeset('\x60 '+ink+' \x60 *(연필로 그린 흔적)*');
+ assert.ok(note.includes('figure captioned')&&note.includes('> '+ink+' </div>')&&note.includes('<em>(연필로 그린 흔적)</em>'));
+}
+const comparison=['┌──────┬──────┐','│ 봄 │ 겨울 │','├──────┼──────┤','│ 봄날 │ 겨울날 │','│ 꽃이 핀다 │ 눈 내린다 │','├──────┼──────┤','│ 맑음 │ 흐림 │','└──────┴──────┘'].join('\n');
+const table=typeset(comparison);
+assert.ok(table.includes('rGrid gTwo')&&table.includes('data-label="겨울"'));
+assert.equal(table.match(/class="gBand"/g).length,2);
+assert.ok(table.indexOf('꽃이 핀다')<table.indexOf('겨울날')&&table.indexOf('겨울날')<table.indexOf('맑음'));
+assert.ok(typeset(comparison,'겨울날').includes('<mark>겨울날</mark>'));
+assert.ok(typeset(comparison,'│').includes('<mark>│</mark>'));
+assert.ok(!typeset(comparison.replace('눈 내린다','→ 동쪽')).includes('rGrid'));
+assert.ok(!typeset(comparison.replace('┴','┼')).includes('rGrid'));
+const inject=typeset(comparison.replace('겨울 ','겨울" onload="x '));
+assert.ok(!inject.includes(' onload="x')&&inject.includes('&quot;'));
+const parallel=typeset('┌────┐   ┌────┐\n│ 바다 │   │ 산길 │\n├────┤   ├────┤\n│ 모래 │   │ 이끼 │\n└────┘   └────┘');
+assert.ok(parallel.includes('gParallel'));
+const drawingBox=typeset('┌──────┐\n│  /\\_/\\  │\n│ ( o.o )  │\n│  > ^ <  │\n└──────┘');
+assert.ok(drawingBox.includes('frame single')&&drawingBox.includes('class="figure'));
+const passage='오늘\n\n>> On the road again.\n   We followed the path.\n   (다시 길을 나서 한참 걸었다.)\n\n끝';
+const quotePair=typeset(passage);
+assert.ok(quotePair.includes('partQuote paired')&&quotePair.includes('koEcho'));
+assert.ok(quotePair.includes('data-at="'+passage.indexOf('   (')+'"'));
+assert.ok(typeset(passage,'>> On').includes('<mark>&gt;&gt; On</mark>'));
+const status=typeset('기온: [■■■□□] 보통');
+assert.ok(status.includes('stateTrack')&&status.includes('[■■■□□]'));
+assert.ok(typeset('======\n봄날의 기록\n======').includes('sectionTitle'));
+assert.ok(typeset('======\n벽에 쓴 메모\n> 인용\n======').includes('quoted'));
 function splitText(body){
  const response={id:'r',number:2,text:body},source={request:{id:'q',number:1,text:'/일기'},response,link:{parts:[response]}};
  const item={source,body,analysis:api.diaryReading(source,null,body,'/일기')};
