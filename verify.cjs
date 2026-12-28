@@ -35,7 +35,7 @@ const url='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabo
 for(const k of ['downloadURL','updateURL'])assert.equal(field(k),url);
 assert.ok(read('README.md').includes('('+url+')'));
 for(const key of ['CrackHistory.library','crackHistory.preferences.v1','crackHistory.titles.v1.','crackHistory.cast.v1.'])assert.ok(js.includes(key));
-const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,BookList,reconnect,tryWindow,checkpoint,savedCounts}')();
+const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,BookList,reconnect,tryWindow,checkpoint,savedCounts,DiaryTypeset,DiaryV5Bridge,DiarySplit,diaryReading}')();
 const record={state:'active',request:{number:1},method:'대화 경로',response:{number:2},
  link:{path:{status:'selected',reason:'route'},parts:[{number:2},{number:3}],candidates:[],earlier:[],edges:[]}};
 const totals=api.savedCounts([record,{...record,state:'deleted'},{...record,state:'excluded'},{state:'active',request:{number:5}}]);
@@ -186,7 +186,7 @@ assert.equal(check(),false);
 const viewStart=js.indexOf('const MoabomUI02 =');
 const viewEnd=js.indexOf('  const shelf=(()=>',viewStart);
 assert.ok(viewStart>0&&viewEnd>viewStart);
-const ui=Function(js.slice(viewStart,viewEnd)+';return MoabomUI02')();
+const ui=Function('DiaryTypeset',js.slice(viewStart,viewEnd)+';return MoabomUI02')(api.DiaryTypeset);
 const sample=ui.render({rows:['one','two'].map(uid=>({uid,baseTitle:'글 '+uid,body:'<img> [가] [가]'})),
  current:'two',visible:['two'],query:'[가]',narrow:true,reading:true,version});
 assert.equal(sample.solo,true);
@@ -201,4 +201,69 @@ const list=r=>ui.render({current:'x',rows:[r],version}).list;
 assert.ok(list(row).includes('<span class=meta>2035-01-01</span>'));
 assert.ok(list(row).includes('class=entryTitle><b>가람의 일기 01</b><span class=tag>읽던 일기'));
 assert.ok(list({...row,custom:true,title:'봄'}).includes('가람 · 2035-01-01'));
+// The same rendering path handles indexed pieces and an unindexed test body.
+const typeset=(text,q='',card)=>api.DiaryTypeset.render(card,text,q,ui.esc);
+const md=typeset('# 🌿 **기록**\n## 오늘\n> **굵고 *기운* 글**\n- [x] ~~산책~~\n- [ ] 물\n1. 다음\n* 마지막\n---\n***강조***\n\x60<x>\x60');
+for(const token of ['aria-level="1"','aria-level="2"','🌿 <strong>기록</strong>','quoted','<strong>굵고 <em>기운</em> 글</strong>',
+  '☑','☐','<s>산책</s>','>1.</span>','•','<hr','<strong><em>강조</em></strong>','<code>&lt;x&gt;</code>'])
+  assert.ok(md.includes(token),token);
+assert.ok(!md.includes('<input'));
+const wrap=typeset('> ### 기록\r\n> 첫 줄\r\n>\r\n>> 속 인용\r\n> 끝');
+assert.equal(wrap.split('quoted').length,2);
+assert.ok(wrap.includes('>속 인용</div>'));
+assert.ok(typeset('처음\n> **중간**\n끝').includes('quoted'));
+assert.ok(!typeset('한 줄\n\n\n\n\n다음').includes('<div></div>'));
+assert.equal(typeset('한 줄\n\n\n\n\n다음').split('spaced').length,2);
+const art=typeset('    /\\_/\\\n   ( *.* )\n    > ^ <\n\n\x60(*_*)\x60  **설명**\n| x | ~~값~~ |\n(>_<) 안녕 Hello 👩‍💻');
+for(const token of ['    /\\_/\\','   ( *.* )','    &gt; ^ &lt;','\x60(*_*)\x60','<strong>설명</strong>','| x | ~~값~~ |','(&gt;_&lt;) 안녕 Hello 👩‍💻'])
+  assert.ok(art.replace(/<span class="picture">|<\/span>/g,'').includes(token),token);
+assert.ok(typeset('**앞** 🌙 **검색** 끝','검색').includes('<strong><mark>검색</mark></strong>'));
+assert.ok(typeset('**글**','**').includes('<mark>**</mark>'));
+assert.ok(typeset('글 **둘** 뒤','글 **둘** 뒤').includes('<mark>둘</mark>'));
+assert.ok(!typeset('<img src=x>\n<script>텍스트</script>').includes('<script>'));
+function splitText(body){
+ const response={id:'r',number:2,text:body},source={request:{id:'q',number:1,text:'/일기'},response,link:{parts:[response]}};
+ const item={source,body,analysis:api.diaryReading(source,null,body,'/일기')};
+ const split=api.DiarySplit.inspect(item,api.DiaryV5Bridge.observe(item));
+ return api.BookList.prepare(item,split)[0];
+}
+const ticks='\x60'.repeat(3);
+for(const [body,code] of [
+ [ticks+'text\n# 제목\n**본문**\n'+ticks,false],
+ ['시작\n'+ticks+'\n**본문**\n'+ticks+'\n끝',true],
+ [ticks+'\x60text\n시작\n'+ticks+'\n**본문**\n'+ticks+'\n끝\n'+ticks+'\x60',true]
+]){
+ const card=splitText(body),piece=card.piece;
+ const html=typeset(piece.body,'',card);
+ const source=api.DiaryV5Bridge.observe(card);
+ const snapshot=JSON.stringify(piece);
+ const inspected=api.DiaryTypeset.examine(card,source);
+ assert.equal(JSON.stringify(piece),snapshot);
+ for(const {r,local,source:raw,links,applied} of inspected){
+   assert.equal(local.x,r.x);
+   assert.equal(piece.body.slice(r.x,r.x+r.t.length),r.t);
+   assert.equal(source.prepared.slice(r.source,r.source+r.t.length),r.t);
+   assert.ok(raw.x<=r.source&&r.source+r.t.length<=raw.x+raw.length);
+   assert.ok(links.every(rel=>[...rel.A,...rel.B].some(a=>a.i===local.i)));
+   assert.ok(applied[0]);
+ }
+ const focus=inspected.find(a=>a.r.t==='**본문**');
+ assert.ok(focus.applied.includes(code?'코드 블록':'굵게'));
+ if(!code)assert.ok(focus.applied.includes('바깥 코드 정리'));
+ assert.equal(html.includes('class="code'),code);
+ assert.equal(html.includes('<strong>본문</strong>'),!code);
+ assert.equal(html.includes('**본문**'),code);
+ assert.equal(html.includes(ticks),false);
+}
+const quoted=splitText('> ### 일기\n> 맑았다.\n>> **기억**\n> 끝');
+const mapped=api.DiaryTypeset.examine(quoted,api.DiaryV5Bridge.observe(quoted));
+const quote=mapped.find(a=>a.r.t.includes('기억'));
+assert.ok(['인용 1단계','굵게','바깥 인용 정리'].every(k=>quote.applied.includes(k)));
+const drawing=splitText('그림\n    /\\_/\\\n   ( *.* )\n    > ^ <\n끝');
+assert.ok(api.DiaryTypeset.examine(drawing,api.DiaryV5Bridge.observe(drawing))
+ .some(a=>a.links.some(rel=>rel.k==='그림')));
+const damaged=splitText('앞\n**글**\n끝');
+damaged.piece.spans[0].start++;
+const fallback=ui.render({rows:[{uid:'x',card:damaged,body:damaged.piece.body}],current:'x'});
+assert.ok(fallback.reader.includes('<p>앞\n**글**\n끝</p>'));
 console.log('Moabom '+version+' OK',files);
