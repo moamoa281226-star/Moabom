@@ -35,7 +35,7 @@ const url='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabo
 for(const k of ['downloadURL','updateURL'])assert.equal(field(k),url);
 assert.ok(read('README.md').includes('('+url+')'));
 for(const key of ['CrackHistory.library','crackHistory.preferences.v1','crackHistory.titles.v1.','crackHistory.cast.v1.'])assert.ok(js.includes(key));
-const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,BookList,reconnect,tryWindow,checkpoint,savedCounts,DiaryTypeset,DiaryV5Bridge,DiarySplit,diaryReading}')();
+const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,AuthorEvidence,BookList,reconnect,tryWindow,checkpoint,savedCounts,DiaryTypeset,DiaryV5Bridge,DiarySplit,diaryReading}')();
 const record={state:'active',request:{number:1},method:'대화 경로',response:{number:2},
  link:{path:{status:'selected',reason:'route'},parts:[{number:2},{number:3}],candidates:[],earlier:[],edges:[]}};
 const totals=api.savedCounts([record,{...record,state:'deleted'},{...record,state:'excluded'},{state:'active',request:{number:5}}]);
@@ -126,6 +126,57 @@ const people=[{name:'가람',aliases:['Cloud']}];
 assert.equal(compare(people),'same');
 assert.equal(compare(people,['Cloud']),'conflict');
 assert.equal(compare([...people,{name:'하늘',aliases:['Cloud']}]),'conflict');
+{
+  const store=api.AuthorEvidence,commands=['/일기'];
+  const owner='알렉스 스톤',people=[{name:owner,aliases:['Alex Stone']}];
+  const sources=['이름: 알렉스 스톤 (Alex Stone)'];
+  const diaries=['FLIGHT LOG : ALEX STONE (CALLSIGN: FALCON)',"FALCON'S FLIGHT LOG"]
+    .map((text,i)=>({id:'diary'+i,text,request:'/일기',count:1}));
+  const row=(number,text,raw={},role='ai')=>({number,id:'row'+number,text,raw,role});
+  const user=row(1,'일반 대화 원문',{userId:'account-a'},'user');
+  function save(rows,previous,cut){
+    const book={id:'sample',count:rows[0].number,commands:JSON.stringify(commands)};
+    const run={rows,offset:rows.at(-1).number-1,cut,d:{partial:!!cut}};
+    book.authorEvidence=store.capture(previous,book,run,commands);
+    return JSON.parse(JSON.stringify(book));
+  }
+  function judge(ctx){
+    const r=api.analyzeRoomAuthors('sample',diaries,ctx,{people},[],sources);
+    assert.equal(r.identityStatus,'applied');
+    return r.decisions[1];
+  }
+  const read=b=>judge(store.restore(b,commands));
+  const short=row(2,'알렉스 (콜사인: Falcon)');
+  const conflict=row(2,'Max Ray (콜사인: Falcon)');
+  const a=save([short,user]),b=save([conflict,user]);
+  assert.deepEqual(read(a).names,[owner]);
+  assert.equal(read(a).callCheck.reason,'sameProfile');
+  assert.equal(read(b).state,'review');
+  for(const x of [short,conflict,row(2,'이름: 알렉스 스톤 (Alex Stone)'),
+      row(2,'PILOT: MAX "FALCON" RAY'),row(2,'[Falcon] "예시"'),
+      row(2,'대화',{characters:['Alex Stone','Falcon']}),
+      row(2,'사례',{personaName:'Falcon'},'user')]){
+    const rows=[x,user];
+    assert.deepEqual(read(save(rows)),judge(api.AuthorAdapter.context({rows},commands)));
+  }
+  assert.equal(JSON.stringify(a).includes('일반 대화 원문'),false);
+  assert.equal(JSON.stringify(a).includes('account-a'),false);
+  const later=[row(6,'맑음'),row(5,'흐림')];
+  const c=save(later,b,5),again=save(later,c,5);
+  assert.deepEqual(read(c),read(b));
+  assert.deepEqual(again,c);
+  assert.equal(c.authorEvidence.start,1);
+  assert.equal(save(later,null,5).authorEvidence.start,5);
+  assert.equal(read(save([row(2,'정정됨'),user])).state,'suggested');
+  for(const field of ['regenerated','isDeleted','quoted','isError'])
+    assert.equal(read(save([{...conflict,raw:{[field]:true}},user])).state,'suggested');
+  const other=row(3,'별개 계정',{userId:'account-b'},'user');
+  assert.equal(store.compatible(b,[other],1),false);
+  assert.equal(store.compatible(b,[conflict],1),false);
+  assert.equal(store.restore(save([other,conflict,user]),commands).mixed,true);
+  assert.equal(store.restore({...b,id:'other'},commands).messages.length,0);
+  assert.equal(store.restore({id:'legacy'},commands).source,'savedOnly');
+}
 const left='맑은아침함께숲을걸었다',right='저녁에는고양이를만났다';
 const seed={title:'숲길',author:'가람',favorite:true,excluded:true};
 const edits={d1:{...seed}},issues=[];

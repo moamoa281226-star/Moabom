@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.6.1
+// @version      0.6.2
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -260,7 +260,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.6.1', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.6.2', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -3992,6 +3992,38 @@ function evidence(entry){
   }
   return out;
 }
+// Keep observations separate from their interpretation in the current room.
+function observeNames(m){
+  const seen=[],record=(name,kind)=>{if(nameOK(clean(name)))seen.push([clean(name),kind])};
+  if(m.speaker)record(m.speaker,'speaker');
+  for(const n of m.characters||[])record(n,'status');
+  for(const l of lines(m.text)){
+    const tag=l.match(/^\[([가-힣A-Za-z .'-]{1,30})\]\s*["“「『]/);
+    if(tag)record(tag[1],'speaker');
+    let a=l.match(/^([\p{L} .'-]{1,35})\s*(?:\||:)\s*(?:\([^)]{1,20}\)\s*)?["“「『‘]/u);
+    if(a)record(a[1],'speaker');
+    a=l.match(/^(?:🔈|👥|👤|🎇?화신|등장인물|현재 인물|등장 인물|참여자|화자)\s*[:|]\s*(.+)$/u);
+    if(a)for(const n of splitNames(a[1].replace(/\([^)]*\)/g,'').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F]/gu,'')))record(n,'status');
+    a=l.match(/^([가-힣 ]{1,16}):\s*\p{Extended_Pictographic}[^|]*\|.+\|/u);
+    if(a)record(a[1],'status');
+  }
+  return seen;
+}
+function spellings(text){
+  const pairs=[];
+  for(const l of lines(text)){
+    if(l.length>220)continue;
+    const q=l.match(/(?:^|[^\p{L}])([a-z][a-z'-]{1,26})\s+["“]([a-z][a-z'-]{1,22})["”]\s+([a-z][a-z'-]{1,26})\b/iu);
+    if(q&&nameOK(q[2])&&!/^(?:THE|BY|OF|LOG|SECRET|PRIVATE|CAPTAIN|LT|PILOT|AUTHOR)$/i.test(q[1])){
+      const full=q[1]+' '+q[3].replace(/'s$/i,'');
+      if(nameOK(full))pairs.push([q[2],full,'quotedNick',!(/\b(?:log|diary|journal|pilot|author|property|name|callsign|flight|by)\b|(?:이름|작성자)/i.test(l)||
+        trimLabel(l)===q[0].trim())]);
+    }
+    const bi=trimLabel(l).match(/^([가-힣]{2,10}(?: [가-힣]{1,10}){0,2})\s*[(（]([a-z][a-z.' -]{1,42})[)）]?(?:의\s*(?:일기|다이어리)|\s*[:|]|$)/i);
+    if(bi&&nameOK(bi[1])&&nameOK(bi[2]))pairs.push([bi[2],bi[1],'explicitAlias']);
+  }
+  return pairs;
+}
 function buildRoom({sources=[],cast,people=cast?.people||[],persona=[],messages=[],entries=[]}={}){
   const dict=new Map(),blocked=new Set((cast?.ambiguous||[]).map(a=>key(a.token))),user=new Set(persona.map(key)),seen=new Map();
   function record(s,kind,id){
@@ -4048,23 +4080,12 @@ function buildRoom({sources=[],cast,people=cast?.people||[],persona=[],messages=
     const id=m.id??i;
     if(m.role==='user'){
       if(m.count>1||entriesByRequest.has(m.id))continue;
-      const ns=requestNames(m.text,m.commands);
+      const ns=m.asks||requestNames(m.text,m.commands);
       for(const n of ns)if(n.split(' ').length<=3)record(n,'request',id);
       continue;
     }
     if(m.role!=='assistant')continue;
-    if(m.speaker)record(m.speaker,'speaker',id);
-    for(const n of m.characters||[])record(n,'status',id);
-    for(const l of lines(m.text)){
-      const tag=l.match(/^\[([가-힣A-Za-z .'-]{1,30})\]\s*["“「『]/);
-      if(tag)record(tag[1],'speaker',id);
-      let a=l.match(/^([\p{L} .'-]{1,35})\s*(?:\||:)\s*(?:\([^)]{1,20}\)\s*)?["“「『‘]/u);
-      if(a)record(a[1],'speaker',id);
-      a=l.match(/^(?:🔈|👥|👤|🎇?화신|등장인물|현재 인물|등장 인물|참여자|화자)\s*[:|]\s*(.+)$/u);
-      if(a)for(const n of splitNames(a[1].replace(/\([^)]*\)/g,'').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F]/gu,'')))record(n,'status',id);
-      a=l.match(/^([가-힣 ]{1,16}):\s*\p{Extended_Pictographic}[^|]*\|.+\|/u);
-      if(a)record(a[1],'status',id);
-    }
+    for(const [n,type] of m.observed||observeNames(m))record(n,type,id);
   }
   for(const [i,e]of entries.entries()){
     for(const v of evidence(e))for(const name of v.names)record(name,v.kind,e.id??i);
@@ -4122,7 +4143,7 @@ function buildRoom({sources=[],cast,people=cast?.people||[],persona=[],messages=
     roots.set(key(a),a);propose(b,a,source);
   }
   for(const s of [...sources,...messages.filter(m=>m.role==='assistant')]){
-    for(const [a,b] of aliasPairs(s.text??s))pair(a,b,'explicitAlias');
+    for(const [a,b] of s.aliases||aliasPairs(s.text??s))pair(a,b,'explicitAlias');
   }
   // A detached callsign can be attached only inside a single structured profile.
   for(const s of sources){
@@ -4201,23 +4222,12 @@ function buildRoom({sources=[],cast,people=cast?.people||[],persona=[],messages=
     if(!spellingLinks.has(k))spellingLinks.set(k,new Map());
     spellingLinks.get(k).set(key(target.name),{name:target.name,via});
   }
-  const structured=[...sources,...messages.filter(m=>m.role==='assistant')].map(s=>s.text??s);
   const snippets=entries.flatMap(e=>[e.title,e.fence,lines(e.text).slice(0,8).join('\n')]);
-  const pairs=[];
-  for(const text of [...structured,...snippets]){
-    for(const l of lines(text)){
-      if(l.length>220)continue;
-      const q=l.match(/(?:^|[^\p{L}])([a-z][a-z'-]{1,26})\s+["“]([a-z][a-z'-]{1,22})["”]\s+([a-z][a-z'-]{1,26})\b/iu);
-      if(q&&nameOK(q[2])&&!/^(?:THE|BY|OF|LOG|SECRET|PRIVATE|CAPTAIN|LT|PILOT|AUTHOR)$/i.test(q[1])){
-        const full=q[1]+' '+q[3].replace(/'s$/i,'');
-        if(nameOK(full)&&(/\b(?:log|diary|journal|pilot|author|property|name|callsign|flight|by)\b|(?:이름|작성자)/i.test(l)||
-          trimLabel(l)===q[0].trim()||roots.has(key(full))))pairs.push([q[2],full,'quotedNick']);
-      }
-      const bi=trimLabel(l).match(/^([가-힣]{2,10}(?: [가-힣]{1,10}){0,2})\s*[(（]([a-z][a-z.' -]{1,42})[)）]?(?:의\s*(?:일기|다이어리)|\s*[:|]|$)/i);
-      if(bi&&nameOK(bi[1])&&nameOK(bi[2]))pairs.push([bi[2],bi[1],'explicitAlias']);
+  for(const s of [...sources,...messages.filter(m=>m.role==='assistant'),...snippets]){
+    for(const [alias,full,via,needsRoot] of s?.spellings||spellings(s?.text??s)){
+      if(!needsRoot||roots.has(key(full)))connect(alias,full,via);
     }
   }
-  for(const [alias,full,via] of pairs)connect(alias,full,via);
   // Match a short Korean form only against unique independent full-name headings.
   const fullByFirst=new Map(),titles=new Set(),requests=new Map(),reverse=new Map();
   for(const e of entries){
@@ -4275,16 +4285,25 @@ function buildRoom({sources=[],cast,people=cast?.people||[],persona=[],messages=
   function linked(raw){
     const r=resolve(raw),opts=links.get(key(raw));
     const extra=spellingLinks.get(key(raw));
+    // Keep all competing spellings until the independent room-level check.
+    // A title link alone cannot override a persona or ambiguous roster.
+    function collision(){
+      const owners=new Map();
+      for(const v of [...(opts?.values()||[]),...(extra?.values()||[])])owners.set(key(v.name),v.name);
+      if(r.known&&key(r.name)!==key(raw))owners.set(key(r.name),r.name);
+      return {raw,reason:'ambiguous',ownerReason:'multipleOwners',ownerCount:owners.size,
+        ownerForms:owners.size<=8?[...owners.values()]:[]};
+    }
     if(r.name&&extra){
-      if(extra.size!==1)return {raw,reason:'ambiguous'};
+      if(extra.size!==1)return collision();
       const candidate=[...extra.values()][0];
-      if(opts&&[...opts.values()].some(o=>key(resolve(o.name).name)!==key(candidate.name)))return {raw,reason:'ambiguous'};
+      if(opts&&[...opts.values()].some(o=>key(resolve(o.name).name)!==key(candidate.name)))return collision();
       return {...r,...candidate};
     }
     if(r.name&&omittedMiddle.has(key(raw))&&!opts)return {...r,via:'omittedMiddle'};
     if(!r.name||!opts)return r;
-    if(r.known&&key(r.name)!==key(raw)&&[...opts.values()].some(v=>v.source!=='short'&&key(resolve(v.name).name)!==key(r.name)))return {raw,reason:'ambiguous'};
-    if(opts.size!==1)return (/^[a-z]\. /i.test(raw)||[...opts.values()].some(v=>v.source!=='short'))?{raw,reason:'ambiguous'}:r;
+    if(r.known&&key(r.name)!==key(raw)&&[...opts.values()].some(v=>v.source!=='short'&&key(resolve(v.name).name)!==key(r.name)))return collision();
+    if(opts.size!==1)return (/^[a-z]\. /i.test(raw)||[...opts.values()].some(v=>v.source!=='short'))?collision():r;
     const link=[...opts.values()][0];
     if(link.source==='short'&&!/^[a-z]\.\s+[a-z'-]+$/i.test(raw)){
       const target=resolve(link.name);
@@ -4383,11 +4402,16 @@ function judge(entry,room=buildRoom(),only=null){
         if(codes.size===1&&direct.some(v=>v.kind==='title')){
           const callSign=[...codes][0];
           if(room.match(callSign,first[0]))
-            return {...result('suggested','codeFirst',first),callSign};
+            return {...result('suggested','codeFirst',first),callSign,callCheck:{state:'same',reason:'headingCode',owners:1}};
         }
         if(direct.some(v=>v.kind==='author'&&v.choices.some(c=>c.raw===en.raw))&&
            sole.raw.split(' ').length===2)
           return result('suggested','bylineFirst',first);
+        if(codes.size===1&&direct.some(v=>v.kind==='title')){
+          const code=room.resolve([...codes][0]);
+          return {...result('review','spellingPending',first),pendingCode:code,
+            callCheck:{state:'review',reason:code.ownerReason||code.reason||'unmatched',owners:code.ownerCount??null}};
+        }
         return result('review','spellingPending',first);
       }
     }
@@ -4415,7 +4439,7 @@ function trace(stages){
     return {stage,chars:e.text?.length||0,labels:lines(e.fence).length,evidenceByType};
   });
 }
-return {trace,buildRoom,judge,evidence,requestNames,fromSection,analyze};
+return {observeNames,aliasPairs,spellings,trace,buildRoom,judge,evidence,requestNames,fromSection,analyze};
 })();
 
   // One room snapshot. No I/O and no changes to the saved book or split ranges.
@@ -4456,6 +4480,25 @@ function subsets(s){
  }else if(/^[가-힣]{3}$/.test(s))out.push(s.slice(1));
  return out;
 }
+function readLabels(text,origin,link){
+   for(const line of String(text||'').split(/\r?\n/)){
+    if(line.length>180)continue;
+    const s=clean(line).replace(/^[■◆●▶#*\s]+/,'');
+    const m=s.match(/^(?:이름\s*:\s*)?([\p{L}.' -]{1,44}?)\s*[(\[|,·/]\s*(?:별명|별칭|코드명|콜사인|이명|alias|aka|call\s*sign|code\s*name)\s*[:=]\s*["']?([\p{L}.' -]{1,32}?)(?:["')\]|,]|$)/iu);
+    if(m&&m[1].trim().split(' ').length<=3&&!/(?:라고|말한|불렀|said |met |called )/i.test(m[1]))link(m[1],m[2],origin+'Label');
+    const n=s.match(/^(?:이름\s*:\s*)?([가-힣]{1,8}(?: [가-힣]{1,8}){0,2})\s*\(([A-Za-z.'-]+(?: [A-Za-z.'-]+){0,3})\)\s*(?:$|[:|])/);
+    if(n&&(origin==='profile'||cross(n[1],n[2])))link(n[1],n[2],origin+'Bilingual');
+   }
+ }
+function actorNames(m){
+  const names=new Set();
+  const take=s=>{const n=clean(s);if(good(n))names.add(n)};
+  for(const s of [m.speaker,...(m.characters||[])])take(s);
+   for(const l of String(m.text||'').split(/\r?\n/)){
+    const a=clean(l).match(/^([\p{L}.' -]{1,36})\s*[|:]\s*["“「『]/u);if(a)take(a[1]);
+   }
+  return [...names];
+}
 function build({roomId,cast={},people=cast.people||[],persona=[],entries=[],decisions=[],messages=[],sources=[],manual=[],distinct=[]}={}){
  if(!clean(roomId))throw Error('roomId required');
  for(const item of [...entries,...decisions,...messages,...manual,...sources])if(item?.roomId!=null&&item.roomId!==roomId)throw Error('room mismatch');
@@ -4494,23 +4537,15 @@ function build({roomId,cast={},people=cast.people||[],persona=[],entries=[],deci
   if(m.roomId!==roomId)throw Error('manual link must be scoped');
   if(m.different)deny(m.name,m.alias,'userSeparate');else link(m.name,m.alias,'userLink');
  }
- function read(text,origin){
-   for(const line of String(text||'').split(/\r?\n/)){
-    if(line.length>180)continue;
-    const s=clean(line).replace(/^[■◆●▶#*\s]+/,'');
-    const m=s.match(/^(?:이름\s*:\s*)?([\p{L}.' -]{1,44}?)\s*[(\[|,·/]\s*(?:별명|별칭|코드명|콜사인|이명|alias|aka|call\s*sign|code\s*name)\s*[:=]\s*["']?([\p{L}.' -]{1,32}?)(?:["')\]|,]|$)/iu);
-    if(m&&m[1].trim().split(' ').length<=3&&!/(?:라고|말한|불렀|said |met |called )/i.test(m[1]))link(m[1],m[2],origin+'Label');
-    const n=s.match(/^(?:이름\s*:\s*)?([가-힣]{1,8}(?: [가-힣]{1,8}){0,2})\s*\(([A-Za-z.'-]+(?: [A-Za-z.'-]+){0,3})\)\s*(?:$|[:|])/);
-    if(n&&(origin==='profile'||cross(n[1],n[2])))link(n[1],n[2],origin+'Bilingual');
-   }
- }
+ const read=(text,origin)=>readLabels(text,origin,link);
  for(const s of sources)read(s.text??s,'profile');
  for(const m of messages){
    if(m.role!=='assistant')continue;
-   read(m.text,'dialogue');
-   const present=new Set();for(const s of [m.speaker,...(m.characters||[])]){const a=remember(s);if(a){actors.add(a);present.add(a)}}
-   for(const l of String(m.text||'').split(/\r?\n/)){
-    const a=clean(l).match(/^([\p{L}.' -]{1,36})\s*[|:]\s*["“「『]/u);if(a){const speaker=remember(a[1]);if(speaker){actors.add(speaker);present.add(speaker)}}
+   if(m.labels)for(const [owner,alias,why] of m.labels)link(owner,alias,why);
+   else read(m.text,'dialogue');
+   const present=new Set();
+   for(const s of m.actors||actorNames(m)){
+     const a=remember(s);if(a){actors.add(a);present.add(a)}
    }
    if(present.size>1){
      const id=[...present].sort().join('\t');
@@ -4637,11 +4672,28 @@ function build({roomId,cast={},people=cast.people||[],persona=[],entries=[],deci
    if(forbid(a,s))return null;
    return bilingual.get(a)||a;
  }
+ // A short owner is local to this one code. Require an independent
+ // full-name credit for the same code and a unique bilingual profile.
+ const givenOwners=new Map();
+ const profiles=new Set(bilingual.values());
+ function codeGiven(s,targets){
+   if(!s||s.length<2||s.includes(' ')||standalone.has(s)||actors.has(s)||headers.has(s))return;
+   const pool=byToken.get(s);
+   if(pool?.size!==1)return;
+   const a=[...pool][0];
+   if(hard.has(s)&&(hard.get(s).size!==1||!hard.get(s).has(a)))return;
+   if(!profiles.has(a)||!knownForms.has(a)||forbid(s,a)||
+      ![...knownForms.get(a)].some(n=>n.startsWith(s+' '))||
+      ![...targets].some(n=>n===a||bilingual.get(n)===a))return;
+   return a;
+ }
  for(const [alias,t]of hard)for(const owner of [...t]){
    const code=[...direct.get(pair(alias,owner))].some(s=>['headingCode','headingLabel','dialogueLabel','profileLabel'].includes(s));
    if(!code)continue;
-   const a=bilingual.get(owner)||middle.get(owner)||uniqueInitial(owner);
-   if(!a||forbid(alias,owner)||forbid(owner,a))continue;
+   const given=codeGiven(owner,t);
+   const a=bilingual.get(owner)||middle.get(owner)||uniqueInitial(owner)||given;
+   if(!a||forbid(alias,owner)||forbid(owner,a)||forbid(alias,a))continue;
+   if(given)add(givenOwners,alias,owner);
    t.delete(owner);t.add(a);add(direct,pair(alias,a),'scopedCode');
  }
  for(const [b,targets]of hard){
@@ -4771,13 +4823,47 @@ function build({roomId,cast={},people=cast.people||[],persona=[],entries=[],deci
  const checks=[...new Set([...examples.keys(),...direct.keys(),...negative.keys(),...aligned.keys()])].map(k=>{
    const [a,b]=k.split('\t');return {left:label(a),right:label(b),...compare(a,b)};
  });
- return {roomId,compare,resolve,links,checks};
+ function codeOwner(c){
+   if(!c?.ownerForms||c.ownerForms.length<2)return;
+   const k=key(c.raw),a=index.get(k);
+   if(!a||guard(k,a)||!profiles.has(a)||!reasons(k,a).some(r=>/Code$/.test(r)))return;
+   // No blind union of aliases. Every spelling from either parser must
+   // independently match the verified owner, including quoted nicknames.
+   for(const name of c.ownerForms){
+     const n=key(name);
+     if(guard(n,a)||forbid(n,k)||root(n)!==a&&!givenOwners.get(k)?.has(n))return;
+   }
+   return label(a);
+ }
+ return {roomId,compare,resolve,links,checks,codeOwner};
 }
 function apply(room,decisions){
  return decisions.map(d=>{
    if(d.roomId!=null&&d.roomId!==room.roomId)throw Error('decision room mismatch');
    const original={...d,identityChanged:false};
-
+   // Reconsider only the unresolved code, never an unrelated title or a
+   // competing request. Require all remaining direct credits to agree.
+   if(d.state==='review'&&d.evidence?.length&&(d.reason==='ambiguousOrPersona'||d.pendingCode)){
+     const direct=d.evidence.filter(v=>v.kind!=='request');
+     const uncertain=d.pendingCode?[d.pendingCode]:direct.flatMap(v=>(v.choices||[]).filter(c=>c.reason));
+     const owner=room.codeOwner?.(uncertain[0]);
+     if(owner&&direct.length&&uncertain.every(c=>room.codeOwner(c)===owner)&&
+        d.evidence.every(v=>v.kind==='request'&&d.pendingCode||
+          v.choices?.length===1&&room.compare(v.choices[0].raw,owner).state==='same'&&
+          (!v.choices[0].reason||uncertain.includes(v.choices[0])))){
+       const evidence=d.evidence.map(v=>({...v,choices:v.choices.map(c=>uncertain.includes(c)?
+         {raw:c.raw,name:owner,known:true,via:'scopedCode',ownerReason:'sameProfile',ownerCount:c.ownerCount}:c)}));
+       const callCheck={state:'same',reason:'sameProfile',owners:uncertain[0].ownerCount};
+       return {...d,evidence,state:'suggested',reason:d.pendingCode?'codeFirst':'identitySupported',
+         names:[owner],identityNote:['scopedCode'],identityChanged:true,callCheck,
+         ...(d.pendingCode?{callSign:d.pendingCode.raw,pendingCode:undefined}:{})};
+     }
+   }
+   if(d.state==='suggested'&&d.reason==='codeFirst'&&d.callSign&&d.names.length===1){
+     const rel=room.compare(d.callSign,d.names[0]);
+     if(rel.state==='conflict')return {...original,state:'review',identityChanged:true,identityNote:'blocked',
+       identity:rel,callCheck:{state:'review',reason:rel.reasons[0],owners:null}};
+   }
    const names=d.names||[];
    if(names.length!==1){
      if(d.state==='suggested'&&names.some(n=>room.resolve(n).state==='conflict'))return {...original,state:'review',identityNote:'blocked',identityChanged:true};
@@ -4820,9 +4906,20 @@ function adapt413(result,{roomId,entries,ctx,cast,sources=[],manual=[],distinct=
  const room=build({roomId,entries,decisions:input,cast:{...cast,people,
    ambiguous:[...(cast?.ambiguous||[]),...blocked.map(token=>({token}))]},
    messages:ctx?.messages||[],persona:result.persona||ctx?.persona||[],sources:sources||[],manual,distinct});
- return {...result,decisions:apply(room,input),identityStatus:'applied'};
+ // The observed-name panel should use the same verified code owner.
+ const codes=new Map();
+ for(const d of input)for(const v of d.evidence||[])for(const c of v.choices||[]){
+   if(!c.ownerForms)continue;
+   const owner=room.codeOwner(c);
+   if(owner)codes.set(key(c.raw),owner);
+ }
+ const candidates=codes.size&&result.candidates?result.candidates.map(c=>{
+   const canonical=codes.get(key(c.name));
+   return canonical?{...c,canonical,review:false}:c;
+ }):result.candidates;
+ return {...result,candidates,decisions:apply(room,input),identityStatus:'applied'};
 }
-return {build,apply,adapt413};
+return {build,apply,adapt413,actorNames,readLabels};
 })();
   function analyzeRoomAuthors(roomId,entries,ctx,cast,extra=[],sources=[]){
     const base=AuthorAdapter.analyze(entries,ctx,cast,extra,sources);
@@ -4875,7 +4972,7 @@ return {build,apply,adapt413};
         return entry;
       });
     }
-    function context(history,commands){
+    function context(history,commands,extract=false){
       const messages=new Map(),persona=new Set(),accounts=new Set(),reject=new Set(),keep=new Set();
       for(const u of history?.results||[]){
         if(u.pair)keep.add(u.pair.a.id);
@@ -4905,15 +5002,17 @@ return {build,apply,adapt413};
         const r=m.raw||{};
         if(!m.id||messages.has(m.id)||m.pending||r.quoted||r.isDeleted||r.isError||r.deletedAt||r.isActive===false||
           !['user','ai'].includes(m.role)||reject.has(m.id)&&!keep.has(m.id))continue;
+        const local=[];
         if(m.role==='user'){
           for(const v of [r.persona,r.personaName,r.persona?.aliases,r.userPersona,r.userPersona?.aliases,r.personaAliases,r.userPersonaName])
-            for(const name of strings(v))persona.add(name);
+            for(const name of strings(v)){persona.add(name);local.push(name)}
         }
         const speaker=typeof r.speaker==='string'&&!/^(ai|assistant|character|bot|user|human)$/i.test(r.speaker)?r.speaker:'';
         messages.set(m.id,{id:messageId(m.id),role:m.role==='user'?'user':'assistant',text:m.text,commands,
-          speaker,characters:strings(r.characters)});
+          speaker,characters:strings(r.characters),...(extract?{number:m.number,local}:null)});
       }
-      return {messages:accounts.size>1?[]:[...messages.values()],persona:[...persona],mixed:accounts.size>1};
+      return {messages:accounts.size>1?[]:[...messages.values()],persona:[...persona],mixed:accounts.size>1,
+        ...(extract?{account:accounts.size===1?fingerprint([...accounts][0]):null}:null)};
     }
     function analyze(entries,ctx,cast,extra=[],sources=[]){
       const persona=[...new Set([...ctx.persona,...extra])];
@@ -4925,6 +5024,94 @@ return {build,apply,adapt413};
     return {units,context,analyze,diaryId};
   })();
 
+
+  // Sparse, room-local observations. Never persist generated names, dialogue
+  // text, or a reader's temporary persona. Resolve against the current cast.
+  const AuthorEvidence=(()=>{
+    const version=1;
+    function take(m){
+      const row={id:m.id,number:m.number,role:m.role};
+      function set(key,values){
+        if(values.length)row[key]=values;
+      }
+      if(m.role==='user'){
+        set('asks',DiaryAuthors.requestNames(m.text,m.commands));
+        set('persona',[...new Set(m.local)]);
+      }else{
+        set('observed',DiaryAuthors.observeNames(m));
+        set('aliases',DiaryAuthors.aliasPairs(m.text));
+        set('spellings',DiaryAuthors.spellings(m.text));
+        set('actors',RoomIdentity.actorNames(m));
+        const labels=[];
+        RoomIdentity.readLabels(m.text,'dialogue',(...parts)=>labels.push(parts));
+        set('labels',labels);
+      }
+      return Object.keys(row).length>3?row:null;
+    }
+    function saved(book){
+      const e=book?.authorEvidence;
+      if(e?.version!==version||e.room!==book.id||e.end!==book.count||
+         !Number.isSafeInteger(e.start)||e.start<1||e.start>e.end+1||!Array.isArray(e.rows))return null;
+      return e;
+    }
+    // A partial scan is meaningful only within the same account and branch.
+    // The overlap itself has already been verified by tryWindow.
+    function compatible(book,rows,added){
+      const e=saved(book);
+      if(!e)return true;
+      if(e.mixed)return false;
+      const ids=new Set(rows.filter(m=>m.role==='user'&&m.raw?.userId).map(m=>fingerprint(String(m.raw.userId))));
+      if(ids.size>1||ids.size===1&&e.account!==[...ids][0])return false;
+      if(added){
+        const appended=new Set(rows.slice(0,added).map(m=>'m:'+m.id));
+        if(e.rows.some(r=>appended.has(r.id)))return false;
+        if(e.branch!=null&&rows.slice(0,added).some(m=>m.branch!=null&&m.branch!==''&&m.branch!==e.branch))return false;
+      }
+      return true;
+    }
+    function capture(old,book,run,commands){
+      const prev=saved(old),partial=!!run.d.partial;
+      const ctx=AuthorAdapter.context(run,commands,true);
+      const start=1+(run.offset||0);
+      const merge=partial&&prev&&!ctx.mixed&&!prev.mixed&&
+        (!ctx.account||ctx.account===prev.account)&&prev.room===book.id;
+      // Older rows before the confirmed request boundary have not changed.
+      // Do not reclassify a cut-off answer from the edge of the overlap.
+      const from=merge?Math.max(run.cut,prev.start):start;
+      const rows=[],seen=new Set();
+      for(const m of ctx.messages){
+        if(m.number<from)continue;
+        const fact=take(m);
+        if(fact){rows.push(fact);seen.add(m.id)}
+      }
+      if(merge)for(const r of prev.rows)if(r.number<from&&!seen.has(r.id))rows.push(r);
+      const comparable=prev&&prev.room===book.id&&(!ctx.account||prev.account===ctx.account);
+      const prior=new Map((comparable?prev.rows:[]).map(r=>[r.id,r]));
+      const delta={added:0,updated:0,removed:0,kept:0};
+      for(const r of rows){
+        const b=prior.get(r.id);prior.delete(r.id);
+        if(!b)delta.added++;
+        else if(b===r||JSON.stringify(b)===JSON.stringify(r))delta.kept++;
+        else delta.updated++;
+      }
+      delta.removed=prior.size;
+      const branch=run.rows.find(m=>m.branch!=null&&m.branch!=='')?.branch??(merge?prev.branch:null);
+      return {version,room:book.id,branch,account:ctx.account||(merge?prev.account:null),mixed:ctx.mixed,
+        start:merge?prev.start:start,end:book.count,from,rows,delta};
+    }
+    function restore(book,commands){
+      const e=saved(book);
+      if(!e)return {messages:[],persona:[],mixed:false,source:'savedOnly'};
+      const same=book.commands===JSON.stringify(commands);
+      const messages=e.mixed?[]:same?e.rows:e.rows.filter(m=>m.role!=='user');
+      const persona=e.mixed?[]:[...new Set(e.rows.flatMap(m=>m.persona||[]))];
+      return {messages,persona,mixed:e.mixed,source:'savedEvidence',
+        coverage:{version,range:[e.start,e.end],complete:e.start===1&&!e.mixed,
+          updatedFrom:e.from,observations:messages.length,personaCount:persona.length,
+          account:e.mixed?'mixed':e.account?'single':'unavailable',commandsMatch:same,delta:e.delta}};
+    }
+    return {capture,restore,compatible};
+  })();
 
 /* DiaryList 0.1.0. Local, read-only. */
 const DiaryDate=(()=>{
@@ -5322,6 +5509,7 @@ return {one,list,fromSection};
     const rows=run.rows,added=rows.findIndex(m=>m.id===trail[0][0]);
     if(added<0||added+120>rows.length||old.count<=rows.length-added)return false;
     if(rows.length-added>trail.length||!trail.slice(0,rows.length-added).every(([id,sign],i)=>rows[i+added].id===id&&stamp(rows[i+added])===sign))return false;
+    if(!AuthorEvidence.compatible(old,rows,added))return false;
     // Re-evaluate the most recent user turns, including the previous trailing response.
     const boundary=rows.findIndex((m,i)=>i>=added+59&&i<added+110&&m.role==='user');
     if(boundary<0)return false;
@@ -6736,7 +6924,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.6.1',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.6.2',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -7541,6 +7729,7 @@ const DiaryTypeset=(()=>{
     node.open=open;
     if(!d)return;
     line(node,'div','자동 판정 · '+authorLabel({},d));
+    if(state.scope)line(node,'small',state.scope);
     const blocked=d.identityNote==='blocked';
     line(node,'p',blocked?'동일 인물 연결 보류 · 동명이인, 별칭 충돌 또는 인물 구분 근거를 확인하세요.':
       d.reason==='identitySupported'?'일기와 요청의 다른 이름을 이 방의 근거로 연결했습니다.':authorReasons[d.reason]||d.reason);
@@ -7553,6 +7742,16 @@ const DiaryTypeset=(()=>{
     }
     if(d.evidence.some(v=>v.choices.some(c=>c.via==='pairedTitles')))line(node,'small','이 방의 반복 요청과 표제에 따른 추정입니다. 별칭으로 저장하지 않습니다.');
     const card=session.authors?.cards?.find(c=>c.piece&&AuthorAdapter.diaryId(c.piece)===d.id);
+    const prior=state.changes?.get(card?.uid);
+    if(prior)line(node,'small','갱신 전 · '+authorLabel({},prior));
+    const check=d.callCheck||d.evidence.flatMap(v=>v.choices).find(c=>c.ownerReason||c.reason==='persona');
+    if(check){
+      const why=check.ownerReason||check.reason;
+      const message={sameProfile:'여러 표기가 같은 작품 인물로 확인됨',multipleOwners:'같은 호출명에 여러 인물 표기',
+        headingCode:'표제의 호출명과 성명이 일치',persona:'사용자 이름과 겹침',ambiguous:'작품 명단 또는 별칭이 모호함',
+        separateActors:'같은 대화에서 서로 다른 인물로 등장',separateCast:'작품 명단에서 별개 인물',unmatched:'호출명 소유자를 확인하지 못함'};
+      line(node,'small','이름 연결 · '+(message[why]||why));
+    }
     if(card?.classification){const v=card.classification;line(node,'div','최종 · '+v.group+' · '+writerSource[v.source]+(v.rule?' #'+v.rule:'')+(v.hold?' · '+v.hold:''))}
     if(card?.list)line(node,'small','목록 분류 · '+card.classification.group+' / '+card.list.title+' · '+d.state+' / '+d.reason);
     if(d.callSign)line(node,'div','표제 콜사인 · '+d.callSign);
@@ -7598,12 +7797,37 @@ const DiaryTypeset=(()=>{
     const holder=btn('rStructure').querySelector('.dSplit');
     if(holder?.updateAuthor)holder.updateAuthor(s);
   }
+  // Compare by persistent piece ID. The previous automatic decision is used
+  // only to explain changes, never as an input to a new judgement.
+  function authorSnapshot(a){
+    if(!a?.byId||a.failed)return null;
+    const byUid=new Map();
+    for(const c of a.cards)if(c.uid&&c.piece){
+      const d=authorDecision(a,c.piece);
+      if(d)byUid.set(c.uid,{state:d.state,names:d.names,reason:d.reason});
+    }
+    return byUid;
+  }
+  function authorChanges(a,previous){
+    const changes=new Map();
+    if(previous)for(const c of a.cards)if(c.uid&&c.piece){
+      const was=previous.get(c.uid),now=authorDecision(a,c.piece);
+      if(was&&now&&(was.state!==now.state||JSON.stringify(was.names)!==JSON.stringify(now.names)))
+        changes.set(c.uid,was);
+    }
+    return changes;
+  }
   function analyzeAuthors(s){
     if(session!==s||!s.authors?.ctx)return;
     const a=s.authors;
     try{
       const result=analyzeRoomAuthors(s.id,a.entries,a.ctx,s.cast,s.extraPersona,s.castSources);
       Object.assign(a,result,{byId:new Map(result.decisions.map(d=>[d.id,d])),failed:false});
+      if(s.comparison?.book===s.book&&s.book){
+        a.changes=authorChanges(a,s.comparison.previous);
+        if(s.notice?.startsWith(s.comparison.notice))
+          s.notice=s.comparison.notice+(a.changes.size?' · 작성자 제안 변경 '+a.changes.size+'편':'');
+      }
     }catch{a.failed=true;a.byId=null}
     commitList(s);
     repaintAuthors();
@@ -7633,8 +7857,12 @@ const DiaryTypeset=(()=>{
           if(Date.now()-start>12&&cursor<state.units.length){setTimeout(step,12);return}
         }
         state.inputById=new Map(state.entries.map(e=>[e.id,e]));
-        state.ctx=AuthorAdapter.context(history,localKeys);
-        state.scope=state.ctx.mixed?'계정 정보 혼재 · 대화 근거 제외':history?.d?.partial?'최근 조회 구간 대화 반영':history?'현재 방 대화 반영':'저장된 일기와 요청 기준 · 갱신하면 대화 반영';
+        state.ctx=AuthorEvidence.restore(s.book,localKeys);
+        const coverage=state.ctx.coverage;
+        state.scope=state.ctx.mixed?'계정 정보 혼재 · 대화 근거 제외':!coverage?
+          '저장된 일기와 요청 기준 · 갱신하면 대화 반영':
+          (history?.d?.partial?'최근 조회 구간 대화 반영 · ':history?'현재 방 대화 반영 · ':'저장된 일기와 대화 근거 · ')+
+          coverage.range.join('~')+'번 · 근거 '+coverage.observations+'건'+(coverage.complete?'':' · 일부 구간');
         analyzeAuthors(s);
       }catch{state.failed=true;repaintAuthors();btn("listLabel").textContent="분리 보류 · 응답별 표시";shelf.changed()}
     }
@@ -8892,6 +9120,8 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
 
   function showReader(){
     if(!active || active!==room()) return reset();
+    // Use cached profiles for the first list. Network refresh remains deferred.
+    if(!trial&&session.castStamp==null)closeCast.prime();
     panel.hidden=true;
     btn('open').hidden=true;
     if(!reader.open) {
@@ -9124,12 +9354,14 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
         for(const [q,a] of choices){if(a)merged.set(q,a);else merged.delete(q)}
         const next=reconcileBook(s.book,snap,current,merged);
         next.commands=JSON.stringify(commands);
+        next.authorEvidence=AuthorEvidence.capture(s.book,next,current,commands);
         const indexed=await indexBook(s,next,commands,s.resume||s.position);
         next.changes=recordChanges(s,next,indexed);
         const result=await library(s.id,stored=>{
           verifyRevision(s,stored);
           return {book:next,picks:[...merged],catalog:indexed.catalog,edits:indexed.edits,position:indexed.position};
         });
+        const previous=readerInSync(s)?authorSnapshot(s.authors):null;
         s.book=result.book;
         installIndex(s,result);
         s.authorRun=current;
@@ -9138,6 +9370,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
         s.notice=(current.d.partial?'최근 갱신':'전체 확인')+' 저장 완료 · 새 일기 '+stats.added+'편 · 변경 '+stats.changed+'편 · 전체 '+stats.total+'편'+
           (indexed.reset?' · 읽던 문단을 찾지 못해 처음으로 이동했습니다.':'')+
           (s.catalog.issues.length?' · 관리에서 이전 편집 정보 확인':'');
+        s.comparison=previous?{book:s.book,previous,notice:s.notice}:null;
 
         s.error='';
         current.d.storage='saved';
@@ -9760,6 +9993,13 @@ function extractCast(sources) {
   btn('castAll').onclick=()=>update(true);
   dialog.oncancel=e=>{e.preventDefault();close(true)};
   dialog.onkeydown=e=>e.stopPropagation();
+  close.prime=()=>{
+    const where=locationKey();
+    if(!where||current)return;
+    const job={...where,data:{}};
+    for(const k of names)job.data[k]=read(job,k);
+    publish(job);
+  };
   close.background=()=>{
     if(current||dialog.open||!locationKey())return;
     const job=current={...locationKey(),data:{},automatic:true};
@@ -9876,7 +10116,28 @@ function extractCast(sources) {
     if(typeof value!=='string')return null;
     return raw||(/^[\p{L}\p{M}\p{N} .’'_-]{1,48}$/u.test(value)&&!/[a-f0-9]{24}/i.test(value))?value:ref('label',value);
   }
-  function authorReport(d,base,piece,item,raw){
+  // Diagnostics group matching observations by source, without copying dialogue.
+  function authorSources(messages){
+    const index=new Map();
+    const key=v=>String(v).normalize('NFKC').toLowerCase().replace(/\s/g,'');
+    for(const r of messages){
+      function add(value,type){
+        const k=key(value);
+        if(!index.has(k))index.set(k,new Map());
+        const group=index.get(k);
+        if(!group.has(type))group.set(type,new Set());
+        group.get(type).add(r.number);
+      }
+      for(const name of r.persona||[])add(name,'persona');
+      for(const name of r.asks||[])add(name,'request');
+      for(const [name,type] of r.observed||[])add(name,type);
+      for(const name of r.actors||[])add(name,'actor');
+      for(const kind of ['aliases','spellings','labels'])
+        for(const [left,right] of r[kind]||[]){add(left,kind);add(right,kind)}
+    }
+    return value=>[...(index.get(key(value))||[])].map(([type,all])=>({type,count:all.size,numbers:[...all].slice(0,5)}));
+  }
+  function authorReport(d,base,piece,item,raw,ctx,uid){
     if(!d)return {status:'notAnalyzed'};
     const name=v=>nameLabel(v,raw);
     const brief=o=>o?{state:o.state,reason:o.reason,names:o.names.map(name)}:null;
@@ -9885,9 +10146,13 @@ function extractCast(sources) {
       const span=direct?coordinatesOf(piece.body,v.raw,'piece.body'):coordinatesOf(item.source.request.text,v.raw,'request.text');
       return {kind:v.kind,origin:v.origin||null,names:v.names.map(name),span,
         evidenceText:raw?v.raw:undefined,
-        choices:v.choices.map(c=>({input:name(c.raw),name:name(c.name),...subset(c,'known via reason')}))};
+        choices:v.choices.map(c=>({input:name(c.raw),name:name(c.name),...subset(c,'known via reason ownerReason ownerCount'),
+          observations:ctx.lookup(c.raw)}))};
     });
+    const code=d.callSign||d.pendingCode?.raw;
     return {status:'analyzed',before:brief(base),after:brief(d),evidence:votes,
+      beforeRefresh:brief(ctx.changes?.get(uid)),callCheck:d.callCheck||null,
+      callObservations:code?ctx.lookup(code):[],
       candidates:[...new Set(votes.flatMap(v=>v.choices.map(c=>c.name||c.input)).filter(Boolean))],
       conflict:d.identityNote==='blocked'||/conflict/i.test(d.reason)||d.identity?.state==='conflict',
       identity:{changed:!!d.identityChanged,note:d.identityNote||null,relation:d.identity?{
@@ -9949,7 +10214,7 @@ function extractCast(sources) {
       matchingParentFields:inherited,previousRanges:r?.previous?.length||0,
       edit:edit?{hasTitle:!!edit.title,hasAuthor:!!edit.author,
         favorite:!!edit.favorite,excluded:!!edit.excluded}:null,
-      author:authorReport(byId?.get(id),before.get(id),p,item,raw),
+      author:authorReport(byId?.get(id),before.get(id),p,item,raw,ctx,uid),
       applied:card.classification?{...subset(card.classification,'source state rule person hold'),author:nameLabel(card.classification.group,raw)}:null,
       list:listReport(card,edit,raw)};
   }
@@ -10002,6 +10267,7 @@ function extractCast(sources) {
     const live=!!readerInSync(s),origins=new Map(),entries=[],cards=new Map();
     const units=live?s.responses:[...visible,...(s.checks||[])].sort((a,b)=>a.request.number-b.request.number).flatMap(readingUnits);
     let analysis=live?s.authors:null;
+    const evidence=live?analysis.ctx:AuthorEvidence.restore(book,commands);
     if(live){
       for(const c of analysis.cards){
         const item=c.responseUnit;
@@ -10019,20 +10285,22 @@ function extractCast(sources) {
         cards.set(item,list);origins.set(item,cached?'stored':'diagnostic');
         entries.push(...AuthorAdapter.units(item,split,commands));
       }
-      const ctx=AuthorAdapter.context(s.authorRun,commands);
-      analysis=analyzeRoomAuthors(s.id,entries,ctx,s.cast,s.extraPersona,s.castSources);
+      analysis=analyzeRoomAuthors(s.id,entries,evidence,s.cast,s.extraPersona,s.castSources);
       analysis.byId=new Map(analysis.decisions.map(d=>[d.id,d]));
       BookList.assign([...cards.values()].flat(),analysis.byId,s.titles||{},edits);
     }
     const ctx={s,raw,commands,book,cards,origins,byId:analysis.byId,
+      lookup:authorSources(evidence.messages),changes:analysis.changes,
       before:new Map((analysis.beforeIdentity||[]).map(d=>[d.id,d])),
       requestChanges:new Map(book.changes?.requests||[]),added:new Set(book.changes?.added),changed:new Set(book.changes?.changed)};
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.6.1',index:INDEX_FORMAT,structure:'5.0-extract.1',identity:'0.1.1'},
+      rules:{build:'0.6.2',index:INDEX_FORMAT,structure:'5.0-extract.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
-        context:s.authorRun?.d.partial?'recent':s.authorRun?'full':'savedOnly',
+        context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
+        authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
+        temporaryPersonaCount:s.extraPersona?.length||0,
         structure:'V5 cache or on demand',identity:analysis.identityStatus,castCount:analysis.castCount,sourceCount:analysis.sourceCount,
         filterIgnored:true,coordinates:'UTF-16 [start,end), zero-based; row i zero-based; firstLine, lastLine and message number one-based'},
       settings:{commands,readable:s.settingsOK,changedSinceSave:book.commands!=null&&book.commands!==JSON.stringify(commands)},
@@ -10469,7 +10737,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
     const shared=document.createElement('style');shared.textContent=bodyCSS;root.append(shared);
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.6.1',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.6.2',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
