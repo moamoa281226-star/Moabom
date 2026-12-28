@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.5.3
+// @version      0.5.4
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -260,7 +260,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.5.3', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.5.4', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -5279,13 +5279,21 @@ return {one,list,fromSection};
     }
     function assign(cards,byId,titles,edits={}){
       const index=directory(edits);
-      const pieces=cards.filter(c=>c.piece&&!edits[c.uid]?.excluded);
+      const active=[],omitted=[];
+      for(const c of cards)if(c.piece)(edits[c.uid]?.excluded?omitted:active).push(c);
+      // Rebuild both views from the same evidence. Hidden entries never consume a visible number.
+      for(const pieces of [active,omitted]){
       const data=DiaryList.list(pieces.map(c=>{
         c.writer=facts(byId?.get(AuthorAdapter.diaryId(c.piece)));
         c.classification=resolve(c.writer,c.uid,edits,index);
         return {authorName:c.classification.group,meta:c.meta,customTitle:titles[c.uid]};
       }));
-      pieces.forEach((c,i)=>{c.list={...data[i],classification:c.classification}});
+        pieces.forEach((c,i)=>{
+          const info={...data[i],classification:c.classification};
+          c.list=pieces===active?info:null;
+          c.hiddenList=pieces===omitted?info:null;
+        });
+      }
     }
     return {prepare,assign,resolve,makeRule,norm,inScope,facts,directory};
 
@@ -5642,7 +5650,7 @@ return {one,list,fromSection};
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.5.3',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.5.4',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8502,7 +8510,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.5.3',index:INDEX_FORMAT,structure:'5.0-extract.1',identity:'0.1.1'},
+      rules:{build:'0.5.4',index:INDEX_FORMAT,structure:'5.0-extract.1',identity:'0.1.1'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':'savedOnly',
         structure:'V5 cache or on demand',identity:analysis.identityStatus,castCount:analysis.castCount,sourceCount:analysis.sourceCount,
@@ -8643,6 +8651,7 @@ function render(model){
   const style={...defaults,...model.style};
   const authorCounts=new Map();
   for(const row of rows)if(!row.deletedAuthor){const name=row.filterName||row.author||'미분류';authorCounts.set(name,1+(authorCounts.get(name)||0))}
+  if(who&&!authorCounts.has(who))authorCounts.set(who,0);
   const title=i=>records[i][2], base=i=>rows[i].baseTitle||title(i);
   const visible=new Set(model.visible??rows.map(r=>r.uid));
   const hits=()=>rows.flatMap((r,i)=>visible.has(r.uid)?[i]:[]);
@@ -8674,7 +8683,7 @@ function items(){
      '<span class=excerpt>'+hl(j>8?'… '+p.slice(j-8):p)+'</span></button>'+star(i)+'</div>';
  }).join('')||'<div class=empty>조건에 맞는 일기가 없어요.<br>'+btn('clear','조건 초기화','','active')+'</div>';
 }
-function side(){return '<aside><div class=tools><div class=row><h2 class=grow>'+(A?(view=='find'?'검색':'서재'):'일기 목록')+' <small>'+hits().length+(hits().length===rows.length?'':' / '+rows.length)+'편</small></h2>'+(A&&view=='list'?btn('find','검색','search','',true):'')+btn('refresh','새 일기 갱신','refresh','',true)+'</div>'+(!A||view=='find'?'<div class="field row">'+icon('search')+'<input type=search value="'+esc(query)+'" aria-label="일기 검색" placeholder="인물, 제목, 날짜, 본문 검색"></div>':'')+'<div class=row><select aria-label="인물 선택" id=who><option value="">전체 인물</option>'+[...authorCounts].map(([n,count])=>'<option value="'+esc(n)+'" '+(who==n?'selected':'')+'>'+esc(n)+' ('+count+')</option>').join('')+'</select><div class=grow></div>'+btn('fav','즐겨찾기','star',fav?'active star':'muted')+'</div></div><div class="items scroll">'+items()+'</div>'+bar()+'</aside>'}
+function side(){return '<aside><div class=tools><div class=row><h2 class=grow>'+(A?(view=='find'?'검색':'서재'):'일기 목록')+' <small>'+hits().length+(hits().length===rows.length?'':' / '+rows.length)+'편</small></h2>'+(A&&view=='list'?btn('find','검색','search','',true):'')+btn('recordPick','선택')+btn('refresh','새 일기 갱신','refresh','',true)+'</div>'+(!A||view=='find'?'<div class="field row">'+icon('search')+'<input type=search value="'+esc(query)+'" aria-label="일기 검색" placeholder="인물, 제목, 날짜, 본문 검색"></div>':'')+'<div class=row><select aria-label="인물 선택" id=who><option value="">전체 인물</option>'+[...authorCounts].map(([n,count])=>'<option value="'+esc(n)+'" '+(who==n?'selected':'')+'>'+esc(n)+' ('+count+')</option>').join('')+'</select><div class=grow></div>'+btn('fav','즐겨찾기','star',fav?'active star':'muted')+'</div></div><div class="items scroll">'+items()+'</div>'+bar()+'</aside>'}
 function reader(){
 let d=records[id],list=hits(),n=list.indexOf(id),prev=list.filter(i=>i<id).pop(),next=list.find(i=>i>id),solo=reading&&(narrow()||folded),back=q?'검색 결과':(A?'서재':'목록')
 return '<section><div class="top row">'+(solo?btn('return',back,'back'):btn('fold','목록 접기','fold','',true))+'<span>'+(q?'검색 ':'')+(n<0?'목록 밖':(n+1)+' / '+list.length)+'</span><div class=row>'+(solo?btn('settings','설정','set','',true):'')+btn('more','일기 더보기','more','',true)+(solo?btn('close','닫기','x','',true):'')+'</div></div><article tabindex=0 aria-label="일기 본문"><div class=page><div class=hero>'+art+'<div class=kicker>DIARY &nbsp; / &nbsp; '+String(rows[id].ordinal??id+1).padStart(2,'0')+'</div><h1>'+hl(title(id))+star(id)+'</h1><small><button type=button class=writerLink data-a=writer title="작성자 수정">'+hl(d[0])+'</button>'+(d[5]?' · '+d[5]:'')+(d[1]?'　·　'+hl(d[1]):'')+'</small>'+(q&&base(id)!==title(id)&&base(id).toLowerCase().includes(q.toLowerCase())?'<div>'+hl(base(id))+'</div>':'')+'</div><div class=prose>'+(rows[id].paragraphs||d[3].split('\n\n')).map(p=>'<p>'+hl(p)+'</p>').join('')+'</div></div></article><footer>'+btn('prev',q?'이전 결과':'이전','prev','',false,prev==null)+'<button data-a=aa aria-label="읽기 설정" title="읽기 설정"><i>가</i>가</button>'+btn('next',(q?'다음 결과':'다음')+icon('next'),'','',false,next==null)+'</footer></section>'}
@@ -8685,7 +8694,7 @@ return '<div class=control>배경색<div>'+paints.map((p,i)=>'<button class=swat
 let k=['size','lh','gap','pad'][i],v=style[k]
 return '<div class=control>'+t+'<div class=step>'+btn('set:'+k+':'+(v-1),t+' 줄이기','','',true,v<=(i?1:14)).replace('></button>','>−</button>')+'<output aria-live=polite>'+v+(i?'<small>단계</small>':'')+'</output>'+btn('set:'+k+':'+(v+1),t+' 늘리기','','',true,v>=(i?7:30)).replace('></button>','>＋</button>')+'</div></div>'}).join('')+'<div class=act>'+btn('default','읽기 설정 초기화','refresh','muted')+'</div>'}
 
-  const more=[['writer','작성자 수정','person'],['rename','제목 수정','book'],['raw','원문 보기','list'],['copy','본문 복사','fold'],['details','기록 정보','info']].map(([a,t,k])=>btn(a,t,k,'option '+(a=='exclude'?'danger':''))).join('');
+  const more=[['writer','작성자 수정','person'],['rename','제목 수정','book'],['raw','원문 보기','list'],['copy','본문 복사','fold'],['details','기록 정보','info'],['exclude','목록에서 제외','']].map(([a,t,k])=>btn(a,t,k,'option '+(a=='exclude'?'danger':''))).join('');
   const solo=reading&&(small||folded);
   const header='<header>'+logo+'<strong>모아봄</strong><small>'+esc(version)+'</small><span class=grow>'+esc(room)+'</span>'+btn('close','모아봄 닫기','x','',true)+'</header>';
   const panel=(label,content)=>'<div class="panel" role="dialog" aria-modal="true" aria-label="'+label+'"><div class=row><h3 class=grow>'+label+'</h3>'+btn('dismiss','패널 닫기','x','',true)+'</div>'+content+'</div>';
@@ -8720,9 +8729,10 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     const ui=MoabomUI02,{esc,btn:B}=ui,host=btn('shelf'),shadow=host.attachShadow({mode:'closed'});
     const css=document.createElement('style'),app=document.createElement('div');
     css.textContent="/* Dedicated user-view ShadowRoot only */\n\n*{box-sizing:border-box}\n:host{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:0;height:100%;color:#24263c;font:15px/1.55 \"Pretendard\",\"Malgun Gothic\",sans-serif;--l:#efedff;--line:#eaeaf3}\nbutton,input,select{font:inherit;color:inherit}\nbutton,select{cursor:pointer}\nbutton{border:none;background:none;border-radius:10px;min-height:42px;min-width:42px;display:inline-flex;justify-content:center;align-items:center;gap:6px;padding:0 10px;flex-shrink:0;font-weight:600}\nbutton:hover:not(:disabled){background:#8673db16;color:var(--v)}\nbutton:disabled{opacity:.32;cursor:default}\nbutton:focus-visible,select:focus-visible{outline:2px solid #987cf4}\nsvg{width:21px;height:21px;flex:none;vertical-align:middle}\nsmall,.muted{font-size:13px;font-weight:400;color:var(--m)}\n.row,header,footer,nav{display:flex;align-items:center;gap:8px}\n.grow{flex:1;min-width:0}\n\n#app{background:white;width:min(1190px,100%);flex:1;min-height:0;max-height:950px;border-radius:23px;box-shadow:0 22px 70px #31365721;position:relative;overflow:hidden;display:flex;flex-direction:column;container-type:inline-size}\n\nheader{height:64px;flex:none;padding:0 19px 0 24px;border-bottom:1px solid var(--line)}\nheader strong{font-size:20px;letter-spacing:-1px}\nheader small{font-size:11px}\nheader span{margin-left:14px;color:#60657a;font-size:14px}\n.brand{width:32px;height:32px}\nmain,aside,section{display:flex;min-height:0;min-width:0;flex:1}\naside,section{flex-direction:column}\naside{background:#fbfbff;flex:0 0 332px;border-right:1px solid var(--line)}\n.tools{padding:20px 20px 12px}\nh2,h3,p{margin:0}\nh2{font-size:21px;letter-spacing:-.7px}\n.tools select,select{max-width:64%;padding:7px 10px;border-radius:10px;border:1px solid #dedfec;background:white;font-size:14px}\n.tools button{padding:0 7px}\n.tools .row+.row{margin-top:9px}\n.active,.star,.accent{color:var(--v)}\n.active{background:var(--l)}\n.star svg{fill:currentColor}\n.field{background:white;padding:0 12px;border:1px solid #dedfec;border-radius:12px;margin:9px 0}\n.field:focus-within{border-color:var(--v)}\ninput[type=search]{border:0;outline:none;width:100%;background:none;height:43px;font-size:16px}\n.scroll,article{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c4c4df88 transparent}\n.items{padding:0 10px 15px}\n.entry{display:flex;align-items:flex-start;border-radius:14px;margin:3px 0;padding:4px 3px 4px 0}\n.entry:hover{background:#f3f3fa}\n.chosen,.chosen:hover{background:linear-gradient(110deg,#ece9ff,#e7f0ff)}\n.entry>button:first-child{display:block;text-align:left;flex:1;min-width:0;padding:10px 0 10px 14px}\n.entry b,.excerpt,.meta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.meta{font-size:12px;color:#686e84;font-weight:400}\n.excerpt{font-size:13px;color:#62667b;margin-top:4px;font-weight:400}\n.entry b{margin:4px 0;font-size:15px;letter-spacing:-.4px}\n.entry svg{width:18px}\n.entry button+button:not(.star){color:#878ba0}\n.chosen b{color:#5141a2}\n.tag{color:var(--v);font-weight:600;margin-right:6px}\n\nnav,footer{height:64px;flex:none;background:white;justify-content:space-around;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}\nnav button{flex:1;flex-direction:column;font-size:12px;gap:2px;color:var(--m);height:100%}\nnav button.accent{font-weight:700}\nsection{position:relative;background:var(--paper,white);color:var(--ink,#28283c)}\narticle{padding:60px 0 80px;overflow-wrap:anywhere;outline-offset:-3px;position:relative}\n.top,footer{position:absolute;left:0;right:0;padding-inline:16px;z-index:2;transition:opacity .18s,transform .2s;background:var(--paper,white);color:inherit}\n.top{top:0;height:56px;justify-content:space-between;font-size:14px}\n.top span{font-size:13px;font-variant-numeric:tabular-nums;position:absolute;left:50%;transform:translateX(-50%)}\nfooter{bottom:0;justify-content:space-between;font-size:14px;border-color:#9993bc30}\nfooter button:nth-child(2){font: bold 21px Georgia}\n.quiet :is(footer,.top){opacity:0;pointer-events:none;transform:translateY(100%)}\n.quiet .top{transform:translateY(-100%)}\n.solo header{display:none}\n.solo aside{display:none}\n.solo .top{padding-right:10px}\n\n.page{max-width:668px;padding:0 var(--pad);margin:auto}\n.hero{position:relative;padding:35px 0 30px;margin-bottom:25px;isolation:isolate}\n.sky{position:absolute;width:60%;height:100%;right:0;top:0;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 70%);opacity:.85}\n.hero h1{font:700 clamp(24px,3cqw,32px)/1.4 \"Batang\",serif;letter-spacing:-1px;margin:9px 0 12px;max-width:85%;word-break:keep-all}\n.hero button{padding:0;vertical-align:middle}\n.hero small{color:inherit;opacity:.73}\n.kicker{font:bold 11px Georgia;letter-spacing:2.5px;color:#8576cc}\n.prose{font-size:var(--size);line-height:var(--lh);font-family:var(--font);letter-spacing:-.015em;word-break:keep-all}\n.prose p{margin-bottom:var(--gap)}\n.end{margin:35px 0;width:100%;background:var(--l);color:#594aa4;min-height:55px;white-space:normal}\n.end span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}\nmark{background:#ffe499;color:#392e36;border-radius:3px}\n.empty{text-align:center;padding:50px 12px;color:#676b84}\n.empty button{margin-top:10px}\n\n.settings{width:min(660px,100%);margin:auto;padding:25px 24px}\n.settings h2{margin:0 0 20px}\n.option{width:100%;text-align:left;justify-content:start;gap:16px;padding:14px 10px}\n.option small{display:block;margin-top:3px}\n.option svg:first-child{color:var(--v)}\n.settings nav{max-width:560px}\n.veil{position:absolute;inset:0;background:#18133133;z-index:5;display:flex;align-items:end;justify-content:center}\n.panel{background:white;color:#26253a;width:min(100%,520px);max-height:62%;overflow:auto;border-radius:22px 22px 0 0;padding:14px 24px 24px;box-shadow:0 -6px 30px #27265014;animation:up .2s ease-out}\n@keyframes up{from{transform:translateY(30px);opacity:1}\n}\nlabel.row{margin:13px 0;min-height:36px;font-size:14px}\ninput[type=range]{accent-color:var(--v);min-width:0;margin:0 12px}\noutput{min-width:46px;text-align:right}\n#toast{position:absolute;bottom:78px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#302c48;color:white;border-radius:12px;z-index:8;font-size:13px;width:max-content;max-width:93%;pointer-events:none}\n#toast:empty{display:none}\n.primary{background:var(--v);color:white;padding:0 22px}\n\n@container(max-width:820px){aside{flex:1;border:0}\n.tools{padding:10px 17px}\n.page{--pad:20px}\n.top,footer{padding-inline:6px}\n.hero{padding:22px 0 18px;margin-bottom:17px}\n.sky{width:58%;opacity:.62}\nheader{padding:0 10px 0 16px;height:54px}\nheader span{font-size:12px;margin-left:5px}\n.settings{padding:16px}\n.entry{margin:0}\n.panel{padding:10px 17px 18px}\n.top button{font-size:13px}\n.top{gap:0}\n.hero h1{max-width:100%}\n.top span{font-size:12px}\n}\n\n@media(max-width:650px){:host{padding:0}\n#app{border-radius:0;max-height:none}\nnav,footer{height:calc(58px + env(safe-area-inset-bottom))}\n}\n\n@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}\n}\n\n.night .sky{opacity:.17}\n.night section .star,.night section .kicker{color:#cfc3ff}\n.night section button:hover{color:#cfc3ff}\n.hero h1{overflow-wrap:anywhere}\n.sky{border-radius:15px}\n.entry .meta{font-size:12px}\n@container(max-width:420px){.sky{opacity:.34}\n.hero h1{font-size:23px}\n.top span{left:51%}\n.top button{padding:0 5px}\n.tools select{max-width:52%}\n}\n\n:host{--v:#6048bc;--m:#636980}\n\n.tools{padding:14px 18px 10px}\n.tools .row+.row{margin-top:7px}\n\n.tools h2 small{font-weight:600;color:var(--v);margin-left:4px}\nnav .accent{background:#f4f2ff;border-radius:14px}\nnav{padding:5px 9px calc(5px + env(safe-area-inset-bottom));gap:4px}\n\n.entry .meta{color:#64677e}\n.entry .tag{color:#6045b1}\n.entry b{font-size:15px}\n.entry{margin:1px 0}\n.entry>button:first-child{padding-block:9px}\n\nsection{overflow:hidden}\n.top .row{gap:0}\n.top button,footer button,.panel button,.entry button{min-height:44px;min-width:44px}\n\narticle{overflow-anchor:none;scroll-padding-block:65px 78px}\n\n.hero h1{font-family:Batang,\"바탕\",serif;max-width:96%;font-size:clamp(23px,2.5cqw,30px)}\n\n.sky{mask-image:linear-gradient(90deg,transparent,#000 85%);width:54%;opacity:.68}\n\n.top>span{white-space:nowrap}\n.quiet.bottom footer{opacity:1;transform:none;pointer-events:auto}\n\nfooter button:nth-child(2){font:700 21px sans-serif;gap:1px;align-items:baseline;padding-top:10px}\nfooter button:nth-child(2) i{font:600 14px sans-serif}\nfooter button:last-child svg{order:2}\n\n.panel{overscroll-behavior:contain;padding:0 18px 16px;max-height:78%;overflow-wrap:anywhere}\n\n.panel>.row:first-child{position:sticky;top:0;background:white;z-index:1;padding:9px 0}\n\n.panel .option{padding:10px;gap:11px}\n.panel .option svg{width:18px}\n\n.veil{background:#22213c30}\n.veil.prefs{background:#22213c0b}\n.prefs .panel{max-height:59%}\n\n.control{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:6px 0;font-size:14px;font-weight:600}\n\n.control>div{display:flex;gap:5px;align-items:center}\n.control button{min-width:44px;padding:0 9px;background:#f4f5fa;border-radius:11px}\n.control button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--v);color:var(--v)}\n\n.step{width:150px;justify-content:space-between}\n.step button{font:22px sans-serif}\n.step output{min-width:36px;text-align:center;font-variant-numeric:tabular-nums}\n.panel .step button:disabled{opacity:.45}\n\n.control button.swatch{box-shadow:inset 0 0 0 1px #20214222;font-size:17px}\n.swatch[aria-pressed=true]{outline:2px solid var(--v);outline-offset:-2px}\n\n.control .fonts button{min-width:72px}\n.danger{color:#ac3d57}\n.panel p{margin:8px 0 14px}\n.panel input,.panel select,.panel textarea,.setup input{width:100%;max-width:100%;font:16px/1.6 inherit;font-size:16px;padding:10px;border:1px solid #d4d4e4;border-radius:10px;margin:5px 0 10px}\n\n.panel textarea{height:28vh}\n.paper{white-space:pre-wrap;line-height:1.85;font-size:16px}\n.act{display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap}\n.settings .sampletext{margin-bottom:18px;overflow-wrap:anywhere}\n\n.notes{padding:12px;background:var(--l);color:#5542a6;border-radius:14px;font-size:14px;margin:8px 0}\n.setup{margin:auto;width:min(100%,480px);padding:20px;overflow:auto;max-height:100%}\n.setup h2{margin-bottom:10px}\n.setup label{display:flex;align-items:center;gap:10px;padding-block:10px}\n.setup input[type=checkbox]{width:19px;margin:0;height:19px;accent-color:var(--v)}\n.setup .primary{width:100%}\n.setup .field input{border:0;width:100%;min-width:0;margin:0;padding-inline:0}\n.setup .field{padding-right:2px}\n.setup button:disabled{color:#fff}\n\n.settings .option{overflow-wrap:anywhere}\n.panel .primary:hover,.primary:hover:not(:disabled){background:#4e389f;color:white}\n.night mark{background:#ffdf80;color:#211b2b}\n\n@container(min-width:821px){.veil.prefs{align-items:stretch;justify-content:flex-start;top:64px}\n.prefs .panel{width:332px;max-height:100%;border-radius:0;border-right:1px solid var(--line);box-shadow:4px 0 25px #2626420e}\n.solo .veil.prefs{top:0}\n.solo:has(.prefs) main{margin-left:332px}\n.veil:not(.prefs){align-items:center}\n.veil:not(.prefs) .panel{border-radius:20px;max-width:430px}\n.hero{padding:27px 0 24px;margin-bottom:20px}\n}\n\n@container(max-width:820px){.page{--pad:20px}\n.top>span{left:45%}\n.top{padding:0 6px}\n.top button{min-width:40px;padding:0 4px}\n.panel{padding-bottom:calc(14px + env(safe-area-inset-bottom))}\n.control{margin-block:4px}\nheader span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.hero{padding:16px 0 14px}\n.hero h1{margin:8px 0}\n.tools{padding:8px 14px}\n.settings{padding:15px}\n.field{margin:5px 0}\n.entry>button:first-child{padding-block:7px}\n.panel{padding-inline:15px}\n}\n\n@container(max-width:360px){.top>span{font-size:11px;left:42%}\n.top button{min-width:36px;gap:1px}\n.top button:first-child{font-size:12px}\n.top .row{gap:0}\n.top svg{width:18px}\n.control{font-size:13px}\n.settings{padding:11px}\n.panel{padding-inline:11px}\n.control>div{gap:4px}\n.top{padding-inline:3px}\nfooter button{padding:0 6px;gap:3px}\n}\n\n@media(max-width:650px){}\n\n.prose p,.hero h1,.hero small{overflow-wrap:anywhere;word-break:normal}\n.prose p{word-break:keep-all}\n.settings h2.row{margin-bottom:12px}\n.notes{line-height:1.5}\n.panel:focus{outline:none}\n.settings .sampletext{word-break:normal}\n.panel input{font-family:inherit}\n.top button[data-a=more]{letter-spacing:0}\nfooter{height:calc(64px + env(safe-area-inset-bottom))}\narticle{padding-bottom:calc(82px + env(safe-area-inset-bottom))}\n\n[hidden]{display:none!important}\n:host{width:100%;min-width:0;letter-spacing:normal;text-align:left;white-space:normal}\ninput,textarea,select{min-width:0;max-width:100%;font:inherit;color:inherit}\nheader span,.meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}\nheader strong{white-space:nowrap}\n.prose p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}\n.prose{padding-bottom:2em}\n.tools{flex:none}\n.settings,.panel,.notice,.empty{overflow-wrap:anywhere}\n.settings textarea,.panel textarea,.setup textarea{width:100%;min-height:84px;margin:8px 0 14px;border:1px solid #d7d5e7;border-radius:12px;padding:10px;font-size:16px;resize:vertical}\n.settings label,.intro label{display:block;margin-top:12px;font-weight:600}\n.settings h3{margin:16px 0 6px}\n.settings p,.panel p,.notice{line-height:1.65;white-space:pre-wrap}\n.settings p{margin:12px 0;color:#595d76}\n.settings .sample{background:var(--paper);color:var(--ink);font:var(--size)/var(--lh) var(--font);padding:14px min(10%,var(--pad));border-radius:12px;border:1px solid var(--line);margin:14px 0}\n.sample p{margin:0 0 var(--gap);color:inherit}\n.settings .option{border-bottom:1px solid var(--line);min-height:56px}\n.option:not(:disabled):after{content:'›';margin-left:auto;color:var(--m);font-size:18px}\n.wrap{display:flex;align-items:center;gap:7px;flex-wrap:wrap}\n.notice{padding:8px 16px;background:#f3f1ff;color:#514496;font-size:13px;max-height:24%;overflow:auto;flex:none}\n.notice button{min-height:32px}\n.intro{max-width:530px;margin:4vh auto 0;padding:10px 22px 40px}\n.intro h2{font-size:25px;margin:12px 0}\n.intro p{margin:8px 0 16px;color:#62657b}\n.intro .choice{display:inline-flex;align-items:center;gap:6px;background:#f3f1ff;border-radius:12px;padding:10px;color:#5646a9;margin:5px 5px 5px 0;overflow-wrap:anywhere;max-width:100%}\n.choice input{width:18px;height:18px;accent-color:var(--v);flex:none}\n.intro details{margin:10px 0}\nsummary{cursor:pointer}\n.intro .primary{width:100%;margin:12px 0}\n.hint{font-size:13px;color:var(--m);margin:10px 0}\n.panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;line-height:1.75;user-select:text}\narticle:focus:not(:focus-visible){outline:none}\n#app header button{flex-shrink:0}\n@container(max-width:380px){header{gap:4px;padding:0 6px}header span{margin-left:2px}.tools h2{font-size:18px}.tools h2 small{margin-left:0}}\nnav{padding-bottom:env(safe-area-inset-bottom);flex:none}\nnav button{min-width:0}\n#toast{overflow-wrap:anywhere;text-align:center}\n.entryTitle{display:flex;align-items:center;gap:6px;margin:4px 0;min-width:0}\n.entry .entryTitle b{min-width:0;margin:0;font-size:16px;font-weight:700}\n.entry .tag{margin:0;flex:none;white-space:nowrap;font-size:12px;line-height:20px;font-weight:700;background:#e9e5ff;color:#5237a8;padding:0 7px;border-radius:7px}\n.chosen .tag{background:#fff}\n.entry .excerpt{font-size:14px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-height:3em}\n.bookmark{width:44px;height:44px;min-width:44px;padding:0}\n.control button[aria-disabled=true]{opacity:.45;cursor:default}\n.step output{font-variant-numeric:tabular-nums;white-space:nowrap}\n.control .swatch{width:44px;height:44px;line-height:1}\n.settings .sample{height:140px;overflow:auto;contain:layout;overflow-anchor:none}\n.prefs .panel,.settings{overflow-anchor:none}\n#app.solo:has(.prefs) .top{z-index:6;pointer-events:none}\n#app.solo:has(.prefs) .top [data-a=close]{pointer-events:auto}\n@container(max-width:420px){.top .row{gap:0}.top button{padding:0 4px}.top span{left:43%}.top button:first-child{font-size:12px}.top svg{width:17px}.top{padding-inline:2px}.tools select{max-width:55%}}\n@media(max-height:480px){.tools{padding-block:2px}.tools .field{margin:1px}.tools button,.tools input[type=search]{min-height:34px;height:34px}header{height:40px}aside{overflow:auto}.items{min-height:90px}.prefs .panel{max-height:85%}}\n\n"+ ".intro textarea{display:block;width:100%;border:1px solid #c6c3e1;border-radius:12px;padding:9px;font-size:16px;margin:8px 0}\n.writer select{background:white;font-size:14px}\n.writer input[type=checkbox]{height:19px;padding:0}\n.entry>button:hover:not(:disabled),.entry>button:focus-visible{background:transparent}\n.entry:not(.chosen):is(:hover,:focus-within){background:#f0effa}\n.entry>button:focus-visible{outline:2px solid var(--v);outline-offset:-2px}\n.hero .writerLink{font:inherit;color:inherit;text-decoration:underline;text-underline-offset:4px;padding:4px 0;min-height:32px;overflow-wrap:anywhere}\n.writer{display:grid;gap:12px;overflow-wrap:anywhere}\n.writer strong,.writer small{display:block}\n.writer small{color:#655c81;font-size:13px}\n.writer label,.writer summary,.relation summary{display:block;padding:9px 0;cursor:pointer;font-weight:600}\n.writer summary::before,.relation summary::before{content:\"▸ \";color:#6550b6}\n.writer details[open]>summary::before,.relation[open]>summary::before{content:\"▾ \"}\n.writer input[type=checkbox]{width:18px;margin-right:6px;vertical-align:middle;accent-color:#5946ba}\n#writerName{width:100%;height:44px;margin-top:6px;padding:10px;border:1px solid #bbb6d8;border-radius:10px}\n.writer .question,#writerScope:not(:empty),.relation{background:#f3f2fc;padding:12px;border-radius:14px;margin-bottom:6px}\n.writer .question div,.writerActions{display:flex;gap:8px;padding-top:10px}\n.writerActions{position:sticky;bottom:0;background:white;justify-content:flex-end}\n.writerActions button{flex:1}\n#names button,.relation button{border:1px solid #dedbf2;border-radius:14px;margin:2px;display:inline-flex;gap:6px;background:white;max-width:100%}\n#names .picked{border-color:#6043cb;background:#eeeaff}\n#writerNotice{color:#983a33}\n#writerScope p,.relation p{margin:4px 0;font-size:14px}\n#names{max-height:26vh;overflow:auto}\n\n"+ ".people,.welcome,.impact,#peopleDialog{overflow-wrap:anywhere}\n.people p,.people small{color:#595579}\n.personTools,.personActions,.undo{display:flex;align-items:center;gap:6px;flex-wrap:wrap}\n.personTools{position:sticky;top:0;background:#fff;padding:10px 0;z-index:1}\n.personTools input{flex:1;min-width:110px;padding:10px;border-radius:12px;border:1px solid #d4d1e5;color:#25243f;background:white}\n.people summary,#writerScope summary{cursor:pointer;font-weight:600;padding:10px 2px}\n.person{padding:14px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;border-bottom:1px solid var(--line)}\n.person small{grid-column:1}\n.personActions{grid-column:2;grid-row:1/4}\n.person label{margin:0;cursor:pointer}\n.person input,.people input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:#5a45bf;margin-right:9px}\n.person:has(:checked){background:#eeeaff;border-radius:13px}\n.person button,.people .relation button,#peopleDialog button:not(.primary),.welcome button:not(.primary),.undo button{background:#f1effa;color:#503aa4;padding:7px 12px;border-radius:11px;min-height:39px}\n.person button[data-a^=peopleDelete]{color:#894451;background:transparent}\n.welcome,.undo,.impact,#checkKeys{border-radius:14px;background:#f2efff;color:#453586;padding:12px;margin:8px 0;font-size:14px}\n.welcome{margin:6px 14px;max-height:30%;overflow:auto;flex:none}\n.welcome p{margin:4px 0 8px}\n.welcome button,.people button,#peopleDialog button{margin:2px}\n.people .primary,.welcome .primary{background:#5744ba;color:white;border-radius:11px;padding:9px 12px}\n#peopleDialog label{display:block;font-weight:600;margin:12px 0}\n#peopleDialog textarea,#peopleDialog input{display:block;margin-top:6px;line-height:1.55}\n.personActions small{font-weight:600}\n#peopleEmpty[hidden]{display:none}\n@container(max-width:610px){.person{padding:12px 0;display:flex;align-items:flex-start;flex-direction:column}.personActions{gap:2px}.person button{font-size:13px;padding:7px 9px}.personTools{top:-2px}.person label{padding-block:7px}}\n\n";app.id='app';shadow.append(css,app);
+    css.textContent+="\n.recordPane{display:flex;flex-direction:column;width:min(100%,720px);margin:0 auto;min-height:0;flex:1}\n.recordHead{padding:8px 12px}.recordHead h2{margin:0;font-size:19px}\n.recordHead small,.recordLine small,.scope{color:#655f94;font-size:13px}\n.scope{padding:4px 10px;overflow-wrap:anywhere;max-height:68px;overflow:auto}\n.recordBar,.recordLine,.recordLine label,.recordNotice{display:flex;align-items:center;gap:12px}\n.recordBar{padding:6px 12px;background:#f3f1ff;font-size:14px;gap:6px}\n.recordBar button,.recordLine button{flex:none}\n.recordRows{flex:1;min-height:0;overflow:auto;padding:0 12px 95px}\n.recordLine{border-bottom:1px solid #e7e5f3;padding:2px 8px;overflow-wrap:anywhere}\n.recordLine label{flex:1;cursor:pointer;min-width:0;padding:13px 2px;margin:0}\n.recordLine label>span{min-width:0}.recordLine input[type=checkbox]{accent-color:#5943bf;width:20px;height:20px;flex:none;margin:0}\n.recordLine b{display:block;margin:4px 0;font-size:16px}\n.recordLine .excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#646583;font-size:14px;line-height:1.55}\n.recordLine:has(:checked){background:#f3f1ff;border-radius:12px}\n.recordNotice{position:absolute;bottom:82px;left:50%;transform:translateX(-50%);width:max-content;max-width:94%;box-shadow:0 5px 16px #20185422;color:white;background:#332d57;border-radius:15px;z-index:9;font-size:14px;padding:10px 14px;pointer-events:none}\n.recordNotice button{color:#fff;background:#554b88;flex:none;pointer-events:auto}\n.recordIssue{padding:12px 0;overflow-wrap:anywhere;border-bottom:1px solid #eceaf6}\n@media(max-width:360px){.recordBar button{padding-inline:7px}.recordBar{font-size:13px}}\n\n";
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.5.3',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.5.4',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -8798,6 +8808,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         within:p?(y+65-p.offsetTop)/Math.max(1,p.offsetHeight):0,anchor:p?fingerprint(p.textContent.trim().split(/\r?\n/)[0].trim()):undefined};
     }
     function capture(){
+      if(st.pick&&get('.recordRows'))st.pick.y=get('.recordRows').scrollTop;
       const list=get('.items'),a=get('article');
       if(list)st.listY=list.scrollTop;
       if(a&&a.clientHeight&&st.current&&a.dataset.uid===st.current){
@@ -8812,12 +8823,12 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       a.scrollTop=p?p.offsetTop-65+(pos.within||0)*p.offsetHeight:(pos?.fraction||0)*Math.max(0,a.scrollHeight-a.clientHeight);
       settledTop.set(a,a.scrollTop);
     }
-    function fromCards(){
+    function fromCards(hidden=false){
       const s=session,cards=s.authors?.cards;
       if(!s.readyList||s.authors?.units!==s.responses)return [];
       const directory=BookList.directory(s.edits);
-      return cards.filter(c=>c.list&&c.uid&&c.piece&&!s.edits?.[c.uid]?.excluded).map(c=>{
-        const l=c.list,person=directory.get(BookList.norm(l.authorName));
+      return cards.filter(c=>c.uid&&c.piece&&(hidden?c.hiddenList:c.list)&&!!s.edits?.[c.uid]?.excluded===hidden).map(c=>{
+        const l=hidden?c.hiddenList:c.list,person=directory.get(BookList.norm(l.authorName));
         return {filterName:person?.label||l.authorName,deletedAuthor:!!person?.deleted,otherNames:person?.names||[],uid:c.uid,card:c,author:l.authorName,baseTitle:l.authorName+'의 일기 '+String(l.ordinal).padStart(2,'0'),
           title:l.title,custom:!!s.titles?.[c.uid],date:dateLabel(l.date),preview:l.preview.text,
           star:s.pendingStars?.get(c.uid)?.value??!!s.edits?.[c.uid]?.favorite,
@@ -8925,6 +8936,152 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       }
       selectionNote();get('#others').hidden=!get('#others div').children.length;
     }
+    // Selection snapshots use diary IDs, never the visible number or a DOM index.
+    function recordIssues(){
+      const rows=new Map([...st.rows,...st.hiddenRows].map(r=>[r.uid,r]));
+      const items=(session.catalog?.issues||[]).map(issue=>{
+        const targets=(issue.targets||[]).map(uid=>rows.get(uid)).filter(Boolean);
+        const fields=issue.fields||[];
+        const prev=issue.ids.map(id=>{
+          const e=session.edits[id]||{};
+          return [e.title,e.author,e.favorite?'즐겨찾기':'',e.excluded?'목록 제외':'일반 목록'].filter(Boolean).map(esc).join(' · ');
+        });
+        const label=targets.map(r=>[r.title,r.date].filter(Boolean).join(' · ')).join(', ');
+        return '<div class=recordIssue><b>'+esc(label||'현재 목록에 없는 일기')+'</b>'+
+          (issue.kind==='uncertain'?'<p>같은 일기인지 알 수 없어 이전 편집 내용을 따로 보관했어요.</p>':'')+
+          (fields.includes('excluded')?'<p>합치기 전 목록 표시 여부가 달라서 일반 목록에 두었어요.</p>':'')+
+          (fields.includes('title')?'<p>제목이 달라 직접 쓴 제목을 적용하지 않았어요.</p>':'')+
+          (fields.includes('author')?'<p>작성자가 일치하는지 확인할 수 없어 직접 지정을 보류한 편이 있어요.</p>':'')+
+          '<small>이전 기록</small><div>'+prev.join('<br>')+'</div></div>';
+      });
+      return items.length?'<details class=relation><summary>이전 편집 정보 확인 · '+items.length+'건</summary>'+items.join('')+'</details>':'';
+    }
+    function finishPick(){
+      st.pick=null;draw();
+    }
+    function recordPanel(){
+      const p=st.pick,hidden=p.hidden,rows=p.rows;
+      const selected=p.ids.size;
+      const heading=hidden?'제외한 일기':'일기 선택';
+      const scope=hidden?'이 방에서 직접 제외한 일기예요. 복원하면 원래 순서로 돌아가요.':
+        [st.author,st.starred?'즐겨찾기':'',st.query.trim()?'검색 “'+st.query.trim()+'”':''].filter(Boolean).join(' · ')||'이 방의 모든 일기';
+      return '<div class=recordPane><div class=recordHead><div class=row>'+B('recordEnd','뒤로','back','',true)+
+        '<h2 class=grow>'+heading+' <small>'+rows.length+'편</small></h2>'+B('recordEnd',hidden?'닫기':'취소')+'</div>'+
+        '<div class=scope>'+esc(scope)+'</div></div>'+
+        (rows.length?'<div class=recordBar>'+B('recordAll',selected===rows.length?'선택 해제':'전체 선택')+
+        '<span class=grow aria-live=polite id=recordCount>'+selected+'편 선택</span>'+
+        B('recordApply',hidden?'복원':'목록에서 제외','','primary',false,!selected)+'</div>':'')+
+        '<div class="recordRows scroll">'+(rows.map((r,i)=>{
+          const title=hidden&&!r.custom?r.author+'의 일기':r.title;
+          return '<div class=recordLine><label><input type=checkbox data-record="'+i+'" '+(p.ids.has(r.uid)?'checked':'')+'>'+
+            '<span><small>'+esc([r.author,r.date,hidden?'응답 '+r.card.source.response.number+' · '+r.card.piece.order+'편':null,r.star?'★ 즐겨찾기':''].filter(Boolean).join(' · '))+'</small>'+
+            '<b>'+esc(title)+'</b><span class=excerpt>'+esc(r.excerpt||r.preview||r.body.slice(0,100))+'</span></span></label>'+
+            (hidden?B('recordOne'+i,'복원'):'')+'</div>';
+        }).join('')||'<div class=empty>제외한 일기가 없어요.<br>'+B('recordList','일기 목록으로')+'</div>')+'</div></div>';
+    }
+    function updatePick(){
+      const p=st.pick,n=p.ids.size;
+      get('#recordCount').textContent=n+'편 선택';
+      get('[data-a=recordAll]').textContent=n===p.rows.length?'선택 해제':'전체 선택';
+      get('[data-a=recordApply]').disabled=!n;
+    }
+    function markRecord(input){
+      const p=st.pick,uid=p?.rows[+input.dataset.record]?.uid;
+      if(!uid)return;
+      if(input.checked)p.ids.add(uid);else p.ids.delete(uid);
+      updatePick();
+    }
+    function showRecordNotice(){
+      const n=st.recordNotice;if(!n||n.until<Date.now()||get('.veil'))return;
+      const canUndo=n.undo&&n.book===session.book;
+      app.insertAdjacentHTML('beforeend','<div class=recordNotice role=status>'+esc(n.text)+(canUndo?B('recordUndo','실행 취소'):'')+'</div>');
+    }
+    function recordNotice(text,undo){
+      const state=st,n=state.recordNotice={text,undo,book:session.book,until:Date.now()+(undo?11000:5000)};
+      setTimeout(()=>{
+        if(st===state&&st.recordNotice===n){st.recordNotice=null;get('.recordNotice')?.remove()}
+      },n.until-Date.now());
+    }
+    function recordAction(a){
+      if(a==='recordList'){st.settings=st.reading=st.folded=false;return finishPick()}
+      if(a==='recordEnd')return finishPick();
+      if(a==='recordBin'||a==='recordPick'){
+        const hidden=a==='recordBin',visible=new Set(st.visible);
+        const rows=hidden?fromCards(true):st.rows.filter(r=>visible.has(r.uid));
+        if(!hidden&&!rows.length)return toast('선택할 일기가 없어요.');
+        if(session.loading||(!session.readyList&&session.responses?.length)||run?.busy||session.writing)return toast('목록 준비와 저장을 마친 뒤 다시 시도해 주세요.');
+        st.recordNotice=null;
+        st.pick={hidden,rows,ids:new Set(),book:session.book,edits:session.edits};
+        return draw();
+      }
+      if(a==='recordAll'){
+        const p=st.pick,all=p.ids.size===p.rows.length;p.ids.clear();
+        for(const box of app.querySelectorAll('[data-record]')){
+          box.checked=!all;if(!all)p.ids.add(p.rows[+box.dataset.record].uid);
+        }
+        return updatePick();
+      }
+      if(a==='recordUndo'){
+        const n=st.recordNotice;
+        if(n?.undo&&n.book===session.book&&n.until>=Date.now())saveRecords(n.undo.ids,false,n.undo);
+        return;
+      }
+      if(a==='recordConfirm'){
+        const task=st.task;
+        if(!task||task.book!==session.book||task.edits!==session.edits)return toast('목록이 바뀌었어요. 다시 선택해 주세요.');
+        return saveRecords(task.ids,task.hide);
+      }
+      const p=st.pick;
+      if(p&&(p.book!==session.book||p.edits!==session.edits))return toast('목록이 바뀌었어요. 닫고 다시 선택해 주세요.');
+      const single=a==='exclude',one=a.startsWith('recordOne');
+      const ids=single?[st.current]:one?[p.rows[+a.slice(9)].uid]:[...p.ids];
+      if(!ids.length)return;
+      const hide=!p?.hidden;
+      if(one)return saveRecords(ids,false);
+      st.task={ids,hide,book:session.book,edits:session.edits};
+      overlay(panel(hide?'목록에서 제외할까요?':'목록에 복원할까요?',
+        '<p>'+esc(single?current().title:'선택한 일기 '+ids.length+'편 · 현재 목록 '+p.rows.length+'편 중')+'</p>'+
+        '<p>'+(hide?'크랙 대화와 일기에 쓴 제목, 작성자, 즐겨찾기는 그대로예요. 설정 → 기록 관리에서 복원할 수 있어요.':'원래 순서로 돌아가요. 검색어나 필터에 따라 보이지 않을 수 있어요.')+
+        '</p><p id=writerNotice role=status></p><div class=wrap>'+B('dismiss','취소')+B('recordConfirm',ids.length+'편 '+(hide?'제외':'복원'),'','primary')+'</div>'));
+    }
+    function saveRecords(ids,hide,undo){
+      const state=st,s=session,selected=new Set(ids);
+      const pool=new Set(fromCards(!hide).map(r=>r.uid));
+      if(!ids.length||ids.some(id=>!pool.has(id)))return toast('목록이 바뀌었어요. 다시 선택해 주세요.');
+      capture();
+      const before={ids,current:st.current,reading:st.reading,folded:st.folded,listY:st.listY,
+        pos:st.places.get(st.current),query:st.query,author:st.author,starred:st.starred};
+      const order=st.rows.map(r=>r.uid),at=order.indexOf(st.current);
+      // One revision-checked IndexedDB write for the entire operation.
+      saveWriter(edits=>{
+        for(const id of selected)edits[id]={...edits[id],excluded:hide};
+      },()=>{
+        if(st!==state||!normal()||!reader.open)return;
+        s.notice='';st.rows=fromCards();st.hiddenRows=fromCards(true);
+        if(undo){
+          st.noMatch=false;
+          Object.assign(st,{current:undo.current,reading:undo.reading,folded:undo.folded,listY:undo.listY,
+            query:undo.query,author:undo.author,starred:undo.starred});
+          if(undo.pos)st.places.set(undo.current,undo.pos);
+          if(current())changePosition(current(),undo.pos||{fraction:0});
+        }else if(hide&&selected.has(st.current)){
+          filterRows();
+          const visible=new Set(st.visible);
+          const next=order.slice(at+1).find(id=>visible.has(id))||order.slice(0,at).reverse().find(id=>visible.has(id));
+          st.current=next||st.rows[0]?.uid;
+          if(!next){st.noMatch=true;st.reading=st.folded=false}
+          else {st.reveal=true;changePosition(current(),st.places.get(next)||{fraction:0})}
+        }
+        if(st.pick?.hidden&&!undo){
+          st.pick={hidden:true,rows:st.hiddenRows,ids:new Set(),book:s.book,edits:s.edits,y:st.pick.y};
+        }else st.pick=null;
+        st.task=null;st.welcome=false;
+        recordNotice(undo?'목록에서 제외한 작업을 취소했어요.':hide?'일기 '+ids.length+'편을 목록에서 제외했어요.':
+          '일기 '+ids.length+'편을 복원했어요.'+(st.query||st.author||st.starred?' 필터에 따라 보이지 않을 수 있어요.':''),hide?before:null);
+      },'',true);
+    }
+
+
     function config(v){
       let html='',i=st.sub;
       if(i<0)html=names.map((n,i)=>option('menu'+i,n,['book','person','refresh','list','box','info','info'][i])).join('');
@@ -8932,7 +9089,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       if(i===0)html='<div class=sample><p>오늘의 한 페이지</p>나만의 속도로 읽어 보세요.</div>'+v.preferences;
       if(i===1)html=peoplePanel();
       if(i===2)html='<p>한 줄에 하나씩 입력하세요. 새로 등록한 단축어로 과거 대화까지 찾으려면 전체 갱신하세요.</p><label>모든 방 공통<textarea id=globalKeys>'+esc(btn('common').value)+'</textarea></label><label>이 방 전용<textarea id=roomKeys>'+esc(btn('local').value)+'</textarea></label>'+B('saveKeys','단축어 저장','','primary')+option('refresh','일반 갱신','refresh')+option('full','전체 갱신','refresh');
-      if(i===3)html='<h3>저장된 일기 '+st.rows.length+'편</h3><p>'+esc(session.book?'마지막 수집 '+new Date(session.book.completedAt).toLocaleString('ko-KR'):'아직 수집하지 않았습니다.')+'</p>'+option('full','전체 갱신','refresh')+option('guide','수집 안내 다시 보기','book')+(current()?option('rename','현재 일기 제목 수정','book'):'')+'<div id=issues></div>';
+      if(i===3)html=option('recordBin','제외한 일기 · '+st.hiddenRows.length+'편','list')+'<h3>일반 목록 '+st.rows.length+'편</h3><p>'+esc(session.book?'마지막 수집 '+new Date(session.book.completedAt).toLocaleString('ko-KR'):'아직 수집하지 않았습니다.')+'</p>'+option('full','전체 갱신','refresh')+option('guide','수집 안내 다시 보기','book')+(current()?option('rename','현재 일기 제목 수정','book'):'')+recordIssues();
       if(i===5)html='<p>수집과 저장 상태를 확인할 수 있습니다. 상세 진단에는 단축어와 인물 후보가 포함됩니다. 개인 자료를 공개하지 마세요.</p>'+option('simple','진단 복사','info')+option('detail','상세 진단 복사','list')+option('file','진단 JSON 저장','box')+'<p role=status id=result></p>';
       if(i===6)html='<h3>모아봄 · Moabom</h3><p>지금 이 방의 일기를 모아 읽는 개인용 프로그램입니다.</p>'+option('version','버전 '+version,'info')+(unlocked?devActions():'');
       return '<div class=scroll><div class=settings><h2 class=row>'+B('back','뒤로','back','',true)+(names[i]||'설정')+'</h2>'+html+'</div></div>'+v.navigation;
@@ -8953,9 +9110,10 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       const pending=stage(s),problem=s.authors?.failed&&!s.readyList;
       let msg=pending||s.error||s.readError||(!s.settingsOK?'설정을 저장하지 못했어요.':'');
       if(!msg&&failed)msg=run.d.status.includes('중단')?'일기 찾기를 중단했어요.':'대화를 끝까지 확인하지 못했어요.';
-      if(!msg&&!st.reading&&!st.settings&&s.readyList&&s.notice&&st.rows.length){
+      if(!msg&&!st.pick&&!st.reading&&!st.settings&&s.readyList&&s.notice&&st.rows.length){
         msg=s.notice.replace(/^(최근 갱신|전체 확인) 저장 완료 · /,'');
       }
+      if(msg&&msg.startsWith('새 일기 ')&&st.hiddenRows?.length)msg+=' · 제외한 '+st.hiddenRows.length+'편 포함';
       if(!msg&&s.book?.changes?.positionReset)msg='읽던 문단을 찾지 못해 처음으로 이동했어요.';
       const retry=failed&&!s.writing&&!s.stale&&s.loaded;
       const action=problem?B('retryList','목록 다시 열기')+B('helpList','문제 해결'):
@@ -8977,37 +9135,40 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       if(searchFocus&&st.composing){st.waitingForInput=true;return}
       st.small=small();
       if(st.ready!==s.responses&&s.readyList){
-        st.ready=s.responses;
+        st.ready=s.responses;st.recordNotice=null;
         if(s.position?.uid){
           st.current=s.position.uid;
           st.places.set(st.current,s.position);
         }
       }
-      st.rows=fromCards();
+      st.rows=fromCards();st.hiddenRows=fromCards(true);
       if(st.rows.length&&!current()){
         if(st.current){st.reading=st.folded=false;st.listY=0}
         st.current=st.rows[0].uid;
       }
       if(!st.rows.length&&s.readyList)st.reading=st.folded=false;
-      if(st.rows.length&&!st.rows.some(r=>r.filterName===st.author&&!r.deletedAuthor))st.author='';
+      if(st.rows.length&&!st.rows.some(r=>r.filterName===st.author&&!r.deletedAuthor)&&!st.hiddenRows.some(r=>r.filterName===st.author&&!r.deletedAuthor))st.author='';
       const v=model(),first=!s.book&&!run&&!s.loading&&!s.error&&!st.skip;
       let body;
-      if(st.settings)body=config(v);
+      if(st.noMatch&&st.visible.length){st.noMatch=false;st.current=st.visible[0];return draw()}
+      if(st.pick)body=recordPanel();
+      else if(st.settings)body=config(v);
+      else if(!st.rows.length&&st.hiddenRows.length)body='<div class=scroll><div class=empty><h2>모든 일기를 목록에서 제외했어요.</h2><p>이 방의 일기 '+st.hiddenRows.length+'편을 다시 볼 수 있어요.</p>'+B('recordBin','제외한 일기 보기','','primary')+B('refresh','새 일기 갱신','refresh')+'</div></div>'+v.navigation;
       else if(first)body=intro();
       else if(!st.rows.length){
         const waiting=stage(s)||s.error||run&&!run.d.complete;
         body='<div class=scroll><div class=empty>'+(waiting?'':'<h2>'+(s.book?'표시할 일기가 없어요':'첫 일기를 모아 보세요')+'</h2><p>일기를 요청할 때 쓴 단축어를 확인해 주세요.</p>'+
           B('refresh',s.book?'다시 찾기':'일기 찾기','refresh','primary')+B('commands','단축어 확인'))+'</div></div>'+v.navigation;
 
-      }else body='<main>'+(v.solo?'':v.list)+v.reader+'</main>';
-      const solo=v.solo&&!st.settings&&!!st.rows.length;
+      }else body='<main>'+(v.solo?'':v.list)+(st.noMatch&&!st.visible.length&&!v.solo?'<section class=empty>조건에 맞는 일기가 없어요.</section>':v.reader)+'</main>';
+      const solo=!st.pick&&v.solo&&!st.settings&&!!st.rows.length;
       app.classList.toggle('solo',solo);
       app.innerHTML=(solo?'':v.header)+'<div role=status class=notice hidden></div>'+body;
-      if(st.welcome&&!st.settings&&st.rows.length)get('aside .tools')?.insertAdjacentHTML('afterend',welcome());
-      if(get('#issues')&&!btn('editIssues').hidden)get('#issues').append(btn('editIssues').cloneNode(true));
+      if(!st.pick&&st.welcome&&!st.settings&&st.rows.length)get('aside .tools')?.insertAdjacentHTML('afterend',welcome());
+      showRecordNotice();
       const manual=get('#manual');if(manual)manual.value=btn('firstExtra').value;
-      if(unlocked&&!solo)get('header')?.insertAdjacentHTML('beforeend',B('dev','개발자'));
-      if(!st.rows.length&&get('nav [data-a=read]'))get('nav [data-a=read]').disabled=true;
+      if(!st.pick&&unlocked&&!solo)get('header')?.insertAdjacentHTML('beforeend',B('dev','개발자'));
+      if((!st.rows.length||st.noMatch)&&get('nav [data-a=read]'))get('nav [data-a=read]').disabled=true;
       status();progress();ui.apply(app,st.style,st.small);
       if(searchFocus&&get('input[type=search]')){
         const field=get('input[type=search]');
@@ -9022,6 +9183,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
           st.reveal=false;
         }
       }
+      if(st.pick)get('.recordRows').scrollTop=st.pick.y||0;
       bindPage(jump);
     }
     function changed(){
@@ -9031,7 +9193,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         queued=false;if(!normal()||!reader.open)return;
         status();progress();
         if(get('.veil')){st.pending=true;return}
-        if(st.settings){st.rows=fromCards();if(st.sub===1&&!st.selected&&!get('#personSearch')?.value&&st.peopleStamp!==session.castStamp)draw();return}
+        if(st.settings&&!st.pick){if(st.sub===3)return draw();st.rows=fromCards();st.hiddenRows=fromCards(true);if(st.sub===1&&!st.selected&&!get('#personSearch')?.value&&st.peopleStamp!==session.castStamp)draw();return}
         if(get('#manual')&&!run&&!session.book&&!session.error)return;
         if(run?.busy&&get('main'))return;
         draw();
@@ -9071,6 +9233,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     }
     function search(){
       const aside=get('aside');if(!aside)return;
+      if(st.noMatch){st.listY=0;return draw()}
       const v=model(),tmp=document.createElement('template');
       tmp.innerHTML=v.list;
       for(const sel of ['.items','.tools h2'])get(sel).replaceWith(tmp.content.querySelector(sel));
@@ -9092,6 +9255,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     }
     function back(){
       if(get('.veil'))return dismiss();
+      if(st.pick)return finishPick();
       if(st.settings){if(st.sub>=0)st.sub=-1;else st.settings=false}
       else if(st.reading&&(st.folded||st.small))st.reading=st.folded=false;
       else return closeReader();
@@ -9144,6 +9308,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
           pending[conflict?1:d.names.length?0:2].push({row,i});
         }
       }
+      for(const row of st.hiddenRows||[])if(row.card.classification.state==='suggested')include(row.author);
       for(const g of edits.directory?.groups||[])include(g.label);
       for(const p of edits.writerPeople||[])include(p.name);
       for(const r of edits.authorRules||[]){
@@ -9309,6 +9474,8 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
           if(result.source==='personal'&&keys.has(norm(r.author)))held++;
         }
         area.textContent=label+' · 관련 일기 '+total+'편 · 작성자 표시 변경 '+changed+'편'+(held?' · 직접 지정 '+held+'편은 그대로예요.':'');
+        const hiddenChanges=(st.hiddenRows||[]).filter(r=>BookList.resolve(r.card.writer,r.uid,draft,idx).group!==r.author).length;
+        if(hiddenChanges)area.textContent+=' · 제외한 일기 '+hiddenChanges+'편에도 반영돼요.';
         const detached=names.filter(n=>!unique.has(norm(n)));
         if(detached.length)area.textContent+=' · 분리할 이름 '+detached.join(', ')+'. 원래 단서를 다시 확인하고 모호한 일기는 확인 목록에 남겨요.';
         next=updated;save.disabled=false;
@@ -9334,7 +9501,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
       return '<h3>이 방의 작성자 규칙</h3><p>해제하면 다른 규칙과 자동 판정으로 다시 분류합니다. 한 편에 직접 지정한 이름은 유지됩니다.</p>'+
         (items.join('')||'<p>등록된 규칙이 없습니다. 일기에서 작성자 이름을 눌러 추가하세요.</p>');
     }
-    function saveWriter(change,onSaved,text='작성자 변경을 저장했습니다.'){
+    function saveWriter(change,onSaved,text='작성자 변경을 저장했습니다.',record=false){
       const s=session;
       if(s.writing||run?.busy||s.stale||!s.catalog)return toast('저장과 갱신을 마친 뒤 다시 시도하세요. 다른 탭에서 변경했다면 새로고침하세요.');
       const edits={...s.edits,version:(s.edits.version||0)+1};
@@ -9344,7 +9511,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         try{
           await library(s.id,stored=>{verifyRevision(s,stored);return {edits}});
         }catch(err){
-          s.stale=err.message==='stale';s.error='작성자 저장 실패 · '+storageError(err);
+          s.stale=err.message==='stale';s.error=(record?'일기 관리 저장 실패 · ':'작성자 저장 실패 · ')+storageError(err);
           if(s===session){
             const box=get('#writerNotice');if(box)box.textContent=s.error;
             toast(s.error);
@@ -9353,10 +9520,10 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
         }finally{s.writing--;if(s===session)savedStatus()}
         installIndex(s,{catalog:s.catalog,edits});
         if(session!==s)return;
-        onSaved?.();commitList(s);repaintAuthors();
+        if(record){if(s.error?.startsWith('일기 관리 저장 실패'))s.error='';commitList(s);onSaved?.()}else{onSaved?.();commitList(s)}repaintAuthors();
         if(normal()&&reader.open){
           if(get('#writerNotice'))dismiss(true);
-          draw();if(!get('.undo'))toast(text);
+          draw();if(!record&&!get('.undo'))toast(text);
         }
       });
     }
@@ -9598,6 +9765,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     }
     async function act(a){
       const row=current(),c=row?.card;
+      if(a==='exclude'||a.startsWith('record'))return recordAction(a);
       if(a.startsWith('people'))return peopleAction(a);
       if(a==='writer'&&c)return writerPanel(row);
       if(a.endsWith('Writer')||a.startsWith('pickWriter'))return;
@@ -9687,6 +9855,7 @@ return Object.freeze({render,apply,menus,esc,btn,defaults:Object.freeze(defaults
     });
     app.addEventListener('input',e=>{
       if(e.target.id==='manual'){btn('firstExtra').value=e.target.value;selectionNote()}
+      if(e.target.hasAttribute('data-record'))return markRecord(e.target);
       if(e.target.id==='personSearch'){
         const key=BookList.norm(e.target.value);
         for(const el of app.querySelectorAll('[data-person]')){

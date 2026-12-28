@@ -70,6 +70,20 @@ assert.equal(cards.filter(c=>c.list.authorName==='로라 힐').length,2);
 assert.equal(cards[0].list.title,'내 제목');
 assert.equal(cards[1].list.title,'로라 힐의 일기 02');
 assert.match(cards[2].list.authorName,/확인 필요/);
+// Reassign the same card objects to catch stale titles after exclusion.
+{
+ const first=cards[0].uid,titles={[first]:'내 제목'};
+ const hidden={[first]:{title:'내 제목',favorite:true,excluded:true}};
+ api.BookList.assign(cards,byId,titles,hidden);
+ assert.equal(cards[0].list,null);
+ assert.equal(cards[0].hiddenList.title,'내 제목');
+ assert.equal(cards[1].list.ordinal,1);
+ api.BookList.assign(cards,byId,titles,{});
+ assert.equal(cards[0].hiddenList,null);
+ assert.equal(cards[0].list.title,'내 제목');
+ assert.equal(cards[1].list.ordinal,2);
+ assert.equal(hidden[first].favorite,true);
+}
 // Room-local overrides must not change the input decisions or other rooms.
 {
  const {facts,makeRule,resolve}=api.BookList;
@@ -130,6 +144,12 @@ assert.deepEqual(issues[0].fields,['author']);
 assert.deepEqual(issues[1].fields,['title','author','excluded']);
 assert.equal(edits.d3.title,'고양이');
 assert.deepEqual(edits.d1,seed);
+for(const excluded of [true,false]){
+ const e={a:{excluded,title:'산책'},b:{excluded,author:'새봄',favorite:true}},held=[];
+ api.reconnect([{...make('a',left),uid:'a'},{...make('b',right),uid:'b'}],[make('c',left+right)],e,()=>'c',held);
+ assert.deepEqual(e.c,{excluded,title:'산책',author:'새봄',favorite:true});
+ assert.equal(held.length,0);
+}
 const ambiguous=[make('d',left),make('e',left)];
 apply([split[0]],ambiguous);
 assert.ok(ambiguous.every(x=>!edits[x.uid]));
