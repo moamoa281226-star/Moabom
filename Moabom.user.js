@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.7.1
+// @version      0.7.2
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.7.1', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.7.2', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -518,7 +518,7 @@ return Object.freeze({liveLine,prepare,fromRun})
       p.status==='selected'?'대화 경로로 #'+p.choice+' 선택 · 요청부터 다음 사용자 입력까지 #'+p.route.join(' → #'):
       '자동 선택 보류 · '+(why[p.reason]||p.reason)+(p.at?' · 다음 입력 #'+p.next+' · 경로 확인 불가 #'+p.at+' ('+p.detail+')':''));
   }
-  function analyze(run,keys,forced) {
+  function analyze(run,keys,forced,retained) {
     const rows = run.rows.slice().reverse();
     const stats = run.d.diary = {registered:keys.length,requests:0,linked:0,unlinked:0,
       fields:{},hits:{},methods:{},reasons:{},slashUsers:0,shortcutUsers:0,explicitParents:0,
@@ -543,8 +543,10 @@ return Object.freeze({liveLine,prepare,fromRun})
       if(shortcut) stats.shortcutUsers++;
       if(slash) stats.slashUsers++;
       u.possible=shortcut || slash;
+      // A received command is usable only for its original request ID.
+      const saved=retained?.get(m.id);
       for (const f of u.fields) {
-        const hit=detect(f.text,keys,f.shortcut);
+        const hit=detect(f.text,keys,f.shortcut)||(saved&&detect(f.text,[saved],f.shortcut));
         if (!hit) continue;
         u.hit={...f,...hit};
         count(stats.formats,hit.kind);
@@ -936,7 +938,7 @@ const DiarySeams = (() => {
     try{
       return await new Promise((resolve,reject)=>{
         const names=['rooms','choices','reading','analysis','edits'];
-        const tx=db.transaction(names,change?'readwrite':'readonly');
+        const tx=db.transaction(change?[...names,'authors']:names,change?'readwrite':'readonly');
         const reads=names.map(k=>tx.objectStore(k).get(id));
         let result,failure;
         tx.oncomplete=()=>resolve(result);
@@ -950,6 +952,7 @@ const DiarySeams = (() => {
             if(change){
               Vault.current();
               const update=change(result);
+              if(update.edits)Vault.note(tx,id,edits,update.edits);
               for(const [i,k] of ['book','picks','position','catalog','edits'].entries()){
                 if(update[k]!==undefined){
                   const req=tx.objectStore(names[i]).put(update[k],id);
@@ -4188,6 +4191,9 @@ const DiarySplit=(()=>{
       }
       entries.push(archived);
     }
+    // Keep the IDs outside the current refresh window as well. A missing
+    // request still follows the normal deleted / off-path visibility rule.
+    if(old?.imported?.length)meta.imported=old.imported.slice();
     return {...meta,entries,delta,revision:(old?.revision||0)+1};
   }
   function eligible(current) {
@@ -7701,22 +7707,36 @@ const DiaryTypeset=(()=>{
     const parts=e.link?.parts?.length?e.link.parts:[e.response];
     return normalizedBody(p.sources.map(s=>parts[s.index]?.text?.slice(s.start,s.end)||'').join(''));
   }
+  function importedCommands(s){
+    const result=new Map();
+    if(!s.book?.imported?.length)return result;
+    const ids=new Set(s.book.imported);
+    for(const e of s.book.entries){
+      if(!ids.has(e.request.id))continue;
+      // An unresolved regeneration can temporarily have only lastResponse.
+      const response=e.response||e.lastResponse;
+      const command=response&&s.catalog?.groups[JSON.stringify([e.request.id,response.id])]?.command;
+      if(command&&!s.removedCommands?.has(slashName(command)))result.set(e.request.id,command);
+    }
+    return result;
+  }
   async function indexBook(s,book,commands,position){
     const old=s.catalog||{serial:0,groups:{},issues:[]};
     const catalog={format:INDEX_FORMAT,serial:old.serial,groups:{...old.groups},issues:old.issues.slice()};
     const edits={...s.edits},allocate=()=>'d'+(++catalog.serial);
     const legacy=s.catalog?{}:titlesFor(s);
     const prior=new Map((s.book?.entries||[]).filter(e=>e.response).map(e=>[responseKey(e),e]));
-    const stats={added:0,changed:0,total:0};
+    const stats={added:0,changed:0,total:0},retained=importedCommands(s);
     let started=Date.now(),reset=false;
     for(const e of book.entries){
       if(!e.response||e.state==='deleted'||e.link?.provisional)continue;
       const hit=e.inputs.map(f=>detect(f.text,commands,f.shortcut)).find(Boolean);
-      const key=responseKey(e),prev=old.groups[key],command=hit?.key||prev?.command||'요청';
+      const saved=retained.get(e.request.id);
+      const key=responseKey(e),prev=old.groups[key],command=hit?.key||saved||prev?.command||'요청';
       const sign=descriptor(e,command);
       if(Date.now()-started>16){await new Promise(resolve=>setTimeout(resolve,0));started=Date.now()}
       if(prev?.format===INDEX_FORMAT&&prev.sign===sign){
-        if(hit)stats.total+=prev.rows.length;
+        if(hit||saved)stats.total+=prev.rows.length;
         continue;
       }
       const item=readingUnits(e,command)[0],split=DiarySplit.inspect(item,DiaryV5Bridge.observe(item));
@@ -7736,7 +7756,7 @@ const DiaryTypeset=(()=>{
         const was=before.find(x=>x.uid===r.uid);
         if(!s.catalog&&legacy[r.legacy])edits[r.uid]={title:legacy[r.legacy]};
         if(position?.uid===r.legacy)position={...position,uid:r.uid};
-        if(hit){
+        if(hit||saved){
           stats.total++;
           if(!was)stats.added++;
           else if(was.hash!==r.hash)stats.changed++;
@@ -7842,10 +7862,52 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.7.1',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.7.2',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
+
+  // Room ownership is independent of the author classifier. A matching
+  // fingerprint identifies stored evidence, never an authenticated session.
+  const RoomOwner=(()=>{
+    const valid=v=>typeof v==='string'&&/^\d+\.\d+\.\d+$/.test(v);
+    const binding=(room,account)=>({version:1,room,account});
+    const user=v=>(typeof v==='string'&&v.trim()||Number.isSafeInteger(v)&&v>0)?fingerprint(String(v)):null;
+    function inspect(b){
+      const o=b.ownership,e=b.authorEvidence;
+      if(e?.mixed||o?.mixed)return {status:'mixed'};
+      if(o&&(o.room!==b.id||o.version!==1||!valid(o.account))||e&&e.room!==b.id)return {status:'invalid'};
+      const ids=new Set([o?.account,e?.account].filter(Boolean));
+      let found=0;
+      for(const row of b.entries){
+        const who=user(row.request?.raw?.userId);
+        if(who){ids.add(who);found++}
+      }
+      if(ids.size>1)return {status:'mixed'};
+      const [account]=ids;
+      if(account&&!valid(account))return {status:'invalid'};
+      const source=o?'room':e?.account?'evidence':found&&found===b.entries.length?'requests':null;
+      return source?{status:'identified',account,source}:{status:'unknown',hint:account};
+    }
+    // Only commit a new binding with a successful collection. Missing or
+    // contradictory scans must never relabel an existing library.
+    function capture(old,next,rows){
+      const prior=old?inspect(old):{};
+      const ids=new Set();
+      for(const m of rows){
+        const r=m.raw;
+        if(m.role!=='user'||!m.id||m.pending||!r||r.quoted||r.isDeleted||r.isError||r.deletedAt||r.isActive===false)continue;
+        const who=user(r.userId);if(who)ids.add(who);
+      }
+      const [observed]=ids,account=prior.account||observed;
+      if(prior.account||prior.hint)ids.add(prior.account||prior.hint);
+      if(ids.size>1||prior.status==='mixed'||prior.status==='invalid'){
+        next.ownership={version:1,room:next.id,account:account||null,mixed:true};
+      }else if(account)next.ownership=binding(next.id,account);
+    }
+    return {inspect,valid,binding,capture};
+  })();
+
 
   // Versioned, offline archive. No cookie, API response or rendered HTML is read here.
   const Archive=(()=>{
@@ -7971,7 +8033,12 @@ const DiaryTypeset=(()=>{
         (position.fraction==null||Number.isFinite(position.fraction)&&position.fraction>=0&&position.fraction<=1)&&
         (position.at==null||count(position.at))&&(position.anchor==null||str(position.anchor)));
       if(b.commands!=null)check(str(b.commands)&&strings(JSON.parse(b.commands)));
+      if(b.imported!=null)check(strings(b.imported)&&unique(b.imported));
       if(b.trail!=null)check(Array.isArray(b.trail)&&b.trail.every(t=>Array.isArray(t)&&message(t[0])&&str(t[1])));
+      if(b.ownership){
+        fields(b.ownership,['version','room','account','mixed']);
+        check(b.ownership.version===1&&b.ownership.room===id&&RoomOwner.valid(b.ownership.account)&&!b.ownership.mixed,'account');
+      }
       const ev=b.authorEvidence;
       if(ev){
         check(!ev.mixed,'account');
@@ -7994,6 +8061,7 @@ const DiaryTypeset=(()=>{
           check(!DiarySplit.inspect(item[0],DiaryV5Bridge.observe(item[0])).entries.length,'range');
         }
       }
+      if(b.imported)check(b.imported.every(id=>requests.has(id)),'range');
       for(const issue of c.issues)check(['merge','uncertain'].includes(issue.kind)&&Array.isArray(issue.ids)&&issue.ids.every(valid)&&
         Array.isArray(issue.targets)&&issue.targets.every(valid)&&(issue.kind!=='merge'||strings(issue.fields)));
       let tick=Date.now();
@@ -8051,7 +8119,12 @@ const DiaryTypeset=(()=>{
       check(Array.isArray(data.rooms)&&unique(data.rooms.map(r=>r.id)));
       settingsData(data.settings);
       for(const room of data.rooms)await inspectRoom(room);
-      const owners=new Set(data.rooms.map(r=>r.book.authorEvidence?.account).filter(Boolean));
+      const owners=new Set();
+      for(const {book} of data.rooms){
+        const o=RoomOwner.inspect(book);
+        check(o.status!=='mixed'&&o.status!=='invalid','account');
+        if(o.account||o.hint)owners.add(o.account||o.hint);
+      }
       check(owners.size<=1,'account');
       return [...owners][0];
     }
@@ -8063,7 +8136,7 @@ const DiaryTypeset=(()=>{
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.7.1',minReader:'0.7.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.7.2',minReader:'0.7.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -8314,6 +8387,16 @@ const DiaryTypeset=(()=>{
           if(visible)stats.added+=rows.length;
         }
       }
+      // Local diary numbers may differ. Only transfer the reading marker for
+      // an accepted request with matching sources and split boundaries.
+      const readable=(b.book.imported||[]).filter(id=>{
+        if(!accepted.has(id)||partial.has(id))return false;
+        const prev=entries.get(id);
+        if(!prev)return true;
+        const key=responseKey(prev);
+        return c.groups[key]?.rows.length===d.groups[key]?.rows.length;
+      });
+      if(readable.length)a.book.imported=union(a.book.imported||[],readable);
       for(const issue of d.issues)if(issue.targets.some(id=>map.has(id))&&issue.targets.every(id=>map.has(id))){
         const targets=issue.targets.map(id=>map.get(id));
         if(!c.issues.some(i=>i.kind===issue.kind&&same(i.targets,targets)))c.issues.push({...issue,ids:issue.ids.map(link),targets});
@@ -8334,6 +8417,10 @@ const DiaryTypeset=(()=>{
         else if(!same(a.position,pos))stats.conflicts++;
       }
       mergeEdits(a,b,map,stats,priorSerial);
+      // A restored confirmation may cover an older unbound copy of the
+      // same room. Only inherit it if all existing requests correspond.
+      if(b.book.ownership&&!a.book.ownership&&entries.size&&[...entries.keys()].every(id=>accepted.has(id)))
+        a.book.ownership=copy(b.book.ownership);
       if(fresh.length){
         // A union of two histories has no verified pagination boundary.
         const book=a.book,source=b.book;
@@ -8375,10 +8462,579 @@ const DiaryTypeset=(()=>{
         }
       }
       await validate({settings,rooms:updates.filter(r=>index.has(r.id))});
-      return {settings,updates,stats,verified:!!(left&&right)&&[...local.rooms,...incoming.rooms].every(r=>r.book.authorEvidence?.account)};
+      return {settings,updates,stats,verified:!!(left&&right)&&[...local.rooms,...incoming.rooms].every(r=>RoomOwner.inspect(r.book).account)};
     }
-    return {allowed,encode,decode,plan,validate,summary,ruleKey,limit,check,roomId,copy};
+    return {allowed,encode,decode,plan,validate,summary,ruleKey,limit,check,roomId,copy,safe,digest};
   })();
+
+
+  // Offline, transport-independent exchange. Only an internal, account-bound
+  // caller can start it. Local backups never contain this replica or its clocks.
+  const Exchange=(()=>{
+    const {check,copy,digest,safe,roomId}=Archive;
+    const json=JSON.stringify,eq=(a,b)=>json(a)===json(b);
+    const prefs='crackHistory.preferences.v1',format='moabom-exchange-1';
+    const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+    const text=x=>typeof x==='string'&&x.length>0;
+    const device=x=>text(x)&&/^[0-9a-f]{32}$/.test(x);
+    const tag=x=>text(x)&&/^[0-9a-f]{64}$/.test(x);
+    const bool=x=>typeof x==='boolean',num=x=>Number.isSafeInteger(x)&&x>0;
+    const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+    const unique=list=>[...new Set(list)];
+    const sorted=o=>Object.fromEntries(Object.entries(o).sort(([a],[b])=>a<b?-1:a>b?1:0));
+    const norm=BookList.norm,ruleId=r=>json([Archive.ruleKey(r),r.to]);
+    const compare=(x,y)=>x.id<y.id?-1:x.id>y.id?1:0;
+    function keyParts(key){
+      const p=JSON.parse(key);
+      check(Array.isArray(p)&&json(p)===key&&p.every(text)&&p.length>=3&&p.length<=4,'field');
+      const [type,id,k,t]=p;
+      check(roomId(id)||type==='shortcut'&&id==='common','room');
+      check(['title','favorite','excluded','author','shortcut','pick','person','member','apart','rule','scope','retired'].includes(type),'field');
+      if(['title','favorite','excluded','author','pick'].includes(type))check(tag(k),'field');
+      if(type==='scope')check(tag(t),'field');else check(p.length===3,'field');
+      if(type==='apart'){
+        const names=JSON.parse(k);check(Array.isArray(names)&&names.length===2&&names.every(text),'field');
+      }
+      if(type==='scope'||type==='rule'||type==='retired'){
+        const parts=type==='retired'?[k]:JSON.parse(k);
+        check(Array.isArray(parts)&&parts.length===(type==='retired'?1:2)&&parts.every(text),'field');
+        const tuple=JSON.parse(parts[0]);
+        check(Array.isArray(tuple)&&tuple.length===2&&tuple.every(text)&&['alias','same'].includes(tuple[0]),'field');
+      }
+      return p;
+    }
+    function validateValue([type,id,k],v){
+      if(type==='title')check(typeof v==='string','field');
+      else if(type==='author'||type==='pick')check(v===null||text(v),'field');
+      else if(type==='member')check(v===null||object(v)&&text(v.name)&&norm(v.name)===k&&text(v.label)&&bool(v.deleted),'field');
+      else if(type==='rule')check(v===null||object(v)&&text(v.from)&&text(v.to)&&bool(v.future)&&
+        (v.type==='alias'||v.type==='same'&&text(v.key)&&text(v.ask))&&ruleId(v)===k,'field');
+      else check(bool(v),'field');
+    }
+    // A register carries only the latest concurrent writers and their observed
+    // per-field counters. No timestamps or contiguous delivery are required.
+    function validateCell(key,c){
+      const p=keyParts(key);
+      check(object(c)&&object(c.clock)&&Array.isArray(c.heads)&&c.heads.length&&Object.keys(c.clock).length<=512,'clock');
+      const ids=new Set();
+      for(const [id,n] of Object.entries(c.clock))check(device(id)&&num(n),'clock');
+      for(const h of c.heads){
+        check(object(h)&&device(h.id)&&num(h.n)&&c.clock[h.id]===h.n&&!ids.has(h.id)&&
+          (h.initial==null||bool(h.initial)),'clock');
+        ids.add(h.id);validateValue(p,h.value);
+      }
+    }
+    function join(a,b){
+      if(!a)return {clock:sorted(b.clock),heads:b.heads.slice().sort(compare)};
+      const clock={...a.clock},heads=[];
+      for(const [id,n] of Object.entries(b.clock))clock[id]=Math.max(clock[id]||0,n);
+      for(const [x,y] of [[a,b],[b,a]])for(const h of x.heads){
+        const other=y.heads.find(v=>v.id===h.id&&v.n===h.n);
+        if(other)check(eq(h.value,other.value)&&h.initial===other.initial,'reused-id');
+        if(other?x===a:h.n>(y.clock[h.id]||0))heads.push(h);
+      }
+      check(heads.length&&Object.keys(clock).length<=512,'clock');
+      return {clock:sorted(clock),heads:heads.sort(compare)};
+    }
+    function write(state,key,value,initial=false){
+      const id=state.device,clock={...state.cells[key]?.clock},n=(clock[id]||0)+1;
+      clock[id]=n;
+      const c={clock:sorted(clock),heads:[initial?{id,n,value,initial:true}:{id,n,value}]};
+      validateCell(key,c);state.cells[key]=c;
+    }
+    // Same-field concurrent alternatives remain available to the review UI.
+    // Prefer a reset, unlink or freeze for display until an explicit decision.
+    function winner(key,c){
+      const type=keyParts(key)[0],values=c.heads.slice().sort((a,b)=>Number(!!a.initial)-Number(!!b.initial)||compare(a,b)).map(h=>h.value);
+      if(type==='retired'||type==='apart')return values.includes(true);
+      if(values.includes(null))return null;
+      if(values.includes(false))return false;
+      if(values.includes(''))return '';
+      if(type==='rule')return values.find(v=>!v.future)||values[0];
+      return values[0];
+    }
+    function blank(account){return {format,account,device:uid(),cells:{},shadow:{},held:[]}}
+    function checkAccount(r,account){
+      check(r.book.id===r.id&&RoomOwner.inspect(r.book).account===account,'account');
+    }
+    // Classify each local room before it can contribute a source, a field
+    // (including removed shortcuts), a cached variant or a manifest entry.
+    async function select(local,state,operation,arg,shared){
+      const rooms=[],reports=[],blocked=new Set(),seen=new Set();
+      const config=local.settings[prefs];
+      await Archive.validate({rooms:[],settings:{[prefs]:config}});
+      const verify=operation==='verify';
+      if(verify)check(arg&&roomId(arg.room)&&arg.account===state.account&&
+        ['confirmed','retry','unavailable','different'].includes(arg.status),'account');
+      let verified=false;
+      for(const r of local.rooms){
+        const {id,book}=r;
+        check(roomId(id)&&!seen.has(id),'room');seen.add(id);
+        let status='invalid',source=null,diaries=null;
+        try{
+          const owner=RoomOwner.inspect(book);
+          status=owner.status;
+          if(status==='identified'){
+            status=owner.account===state.account?'matched':'different';
+            source=owner.source;
+          }
+          if(book.id!==id||!r.catalog)status='invalid';
+          diaries=Archive.summary(sourceData([r])).diaries;
+          if(status==='matched'||status==='unknown')await Archive.validate(sourceData([r]));
+        }catch{status='invalid'}
+        if(verify&&arg.room===id){
+          // The future connector may attest a room only after a successful
+          // owner check. An accessible page or a guessed account is not proof.
+          check(status==='unknown','account');
+          verified=true;
+          if(arg.status==='confirmed'){
+            const hint=RoomOwner.inspect(book).hint;
+            check(!hint||hint===state.account,'account');
+            status='matched';source='verified';
+          }else (state.failures??={})[id]=arg.status;
+        }
+        if(status==='unknown'&&['different','retry','unavailable'].includes(state.failures?.[id]))status=state.failures[id];
+        if(status==='matched'){
+          if(state.failures)delete state.failures[id];
+          rooms.push(source==='verified'?{...r,book:{...book,ownership:RoomOwner.binding(id,state.account)}}:r);
+        }else blocked.add(id);
+        reports.push({id,status,source,diaries});
+      }
+      check(!verify||verified,'account');
+      // Common preferences have no account label. Do not attribute them to
+      // either user on a shared installation or while any room is unresolved.
+      if(!seen.size&&(config.common.length||config.removed?.common?.length))state.unboundCommon=true;
+      const common=!shared&&!blocked.size&&!state.unboundCommon;
+      const scope={blocked,common,reports};
+      return {scope,data:{rooms,settings:local.settings}};
+    }
+    function visible(state,idx,scope){
+      const cells={},held=[];
+      for(const [key,c] of Object.entries(state.cells)){
+        const id=keyParts(key)[1];
+        if(id==='common'?scope.common&&idx.rooms.size:idx.rooms.has(id))cells[key]=c;
+      }
+      for(const h of state.held)if(idx.rooms.has(h.room.id)){
+        checkAccount(h.room,state.account);held.push(h);
+      }
+      return {...state,cells,held};
+    }
+
+    // Content identities are independent of display order, local d/p/g IDs
+    // and inferred titles. Pin every piece to its exact source and boundaries.
+    async function index(data,account){
+      const rooms=new Map(),inventory=new Set(),needs=[];
+      for(const r of data.rooms){
+        checkAccount(r,account);
+        const info={r,entries:[],byId:new Map(),byPiece:new Map(),requests:new Map()};
+        rooms.set(r.id,info);
+        const marked=new Set(r.book.imported),config=data.settings[prefs];
+        const commands=[...config.common,...(config.rooms[r.id]||[])];
+        const removed=new Set([...(config.removed?.common||[]),...(config.removed?.[r.id]||[])].map(slashName));
+        info.roomTag=await digest(json(['room',r.id,account]));inventory.add(info.roomTag);
+        for(const e of r.book.entries){
+          const group=r.catalog.groups[responseKey(e)],parts=e.link?.parts||[];
+          const root=await digest(json([r.id,e.request.id,e.request.text,e.response?.id,e.response?.text,
+            parts.map(m=>[m.id,m.text]),!!e.link?.provisional]));
+          const tokens=[];
+          for(const row of group?.rows||[]){
+            const p=row.piece;
+            const token=await digest(json([root,row.hash,p.spans.map(a=>[a.start,a.end]),p.sources.map(a=>[a.messageId,a.start,a.end])]));
+            check(!info.byPiece.has(token),'range');
+            info.byPiece.set(token,row.uid);info.byId.set(row.uid,token);tokens.push(token);
+          }
+          const hash=await digest(json([root,tokens.sort(),e.state==='deleted']));
+          const imported=marked.has(e.request.id);
+          // '요청' is the legacy index fallback, not evidence that a shortcut
+          // vanished. Do not ask the receiver to repair its own source.
+          if(!imported&&e.state!=='deleted'&&group&&(e.state==='excluded'||group.command!=='요청')&&
+            !removed.has(slashName(group.command))&&
+            !e.inputs.some(f=>detect(f.text,commands,f.shortcut)))needs.push(hash);
+          inventory.add(hash);info.entries.push({e,group,hash,readable:imported||e.state==='active'});
+          info.requests.set(root,e);
+        }
+      }
+      return {rooms,inventory,needs};
+    }
+    // Transfer a valid archive slice with local IDs renumbered inside the
+    // slice. Cursor trails and editable fields never ride on source updates.
+    function slice(info,entries){
+      const {id,book:b}=info.r;
+      const book={schema:1,id,revision:1,complete:b.complete,count:b.count,commands:b.commands,
+        ownership:RoomOwner.binding(id,RoomOwner.inspect(b).account),authorEvidence:b.authorEvidence,
+        completedAt:b.completedAt,firstCollectedAt:b.firstCollectedAt,
+        entries:entries.map(x=>x.e),trail:[],rounds:5};
+      const readable=entries.filter(x=>x.readable).map(x=>x.e.request.id);
+      if(readable.length)book.imported=readable;
+      const catalog={format:INDEX_FORMAT,serial:0,groups:{},issues:[]};
+      for(const {e,group} of entries)if(group){
+        const g=copy(group);
+        for(const row of g.rows){row.uid='d'+(++catalog.serial);delete row.parents}
+        catalog.groups[responseKey(e)]=g;
+      }
+      const result=copy({id,book,catalog,edits:{},picks:[]});
+      for(const e of result.book.entries)if(e.request.raw)delete e.request.raw.userId;
+      return result;
+    }
+    const sourceData=rooms=>({rooms,settings:{[prefs]:{schema:1,common:[],rooms:{},preferences:{}}}});
+    function shortcuts(config,put){
+      for(const [id,list] of Object.entries(config.removed||{}))for(const x of list)put(['shortcut',id,x],false);
+      for(const [id,list] of Object.entries({...config.rooms,common:config.common}))for(const x of list)put(['shortcut',id,x],true);
+    }
+    function project(data,idx,scope){
+      const fields=new Map(),config=data.settings[prefs];
+      const put=(k,v)=>{
+        if(k[1]==='common'?scope.common&&idx.rooms.size:idx.rooms.has(k[1]))fields.set(json(k),v);
+      };
+      shortcuts(config,put);
+      for(const [id,{r,byId,requests}] of idx.rooms){
+        const edits=r.edits,picks=new Map(r.picks);
+        const titles=data.settings['crackHistory.titles.v1.'+id];
+        if(titles)for(const g of Object.values(r.catalog.groups))for(const row of g.rows){
+          const k=byId.get(row.uid),title=titles[row.legacy];
+          if(k&&!edits[row.uid]&&typeof title==='string'&&title)put(['title',id,k],title);
+        }
+        for(const [root,e] of requests)if(picks.has(e.request.id))put(['pick',id,root],picks.get(e.request.id));
+        for(const [local,k] of byId){
+          const v=edits[local];
+          if(!v)continue;
+          for(const f of ['title','favorite','excluded','author'])if(Object.hasOwn(v,f))put([f,id,k],v[f]);
+          if(v.authorCleared&&!v.author)put(['author',id,k],null);
+        }
+        for(const p of edits.writerPeople||[])put(['person',id,p.name],true);
+        for(const g of edits.directory?.groups||[])for(const name of g.names)
+          put(['member',id,norm(name)],{name,label:g.label,deleted:!!g.deleted});
+        for(const key of edits.directory?.apart||[])put(['apart',id,key],true);
+        for(const key of edits.retiredRules||[])put(['retired',id,key],true);
+        for(const r of edits.authorRules||[]){
+          const key=ruleId(r),field=['rule',id,key];
+          const v={type:r.type,from:r.from,to:r.to,future:r.until==null||!!fields.get(json(field))?.future};
+          if(r.type==='same'){v.key=r.key;v.ask=r.ask}
+          put(field,v);
+          const selected=new Set(r.ids);
+          for(const [local,token] of byId){
+            const n=Number(local.slice(1));
+            if(selected.has(local)||n>r.after&&(r.until==null||n<=r.until))put(['scope',id,key,token],true);
+          }
+        }
+      }
+      return fields;
+    }
+    function capture(state,fields,idx,touched,initial){
+      const last=new Map();
+      for(const [key,c] of Object.entries(state.cells)){
+        const [type,id,k,t]=keyParts(key),info=idx.rooms.get(id);
+        if(Object.hasOwn(state.shadow,key)){
+          const v=state.shadow[key];if(v.length)last.set(key,v[0]);
+          continue;
+        }
+        const v=winner(key,c);
+        if(v==null&&type!=='author'||v===false&&!['excluded','favorite','shortcut'].includes(type))continue;
+        last.set(key,v);
+        if(fields.has(key)||!info)continue;
+        // Never turn a missing room, source, or unmatched piece into a deletion.
+        if(type==='scope'&&info.byPiece.has(t)||type==='retired'||type==='apart')write(state,key,false);
+        else if(type==='rule'||type==='member'||type==='pick'&&info.requests.has(k))write(state,key,null);
+      }
+      for(const [key,v] of fields){
+        const [type,id,k]=keyParts(key),local=idx.rooms.get(id)?.byPiece.get(k);
+        if(!eq(last.get(key),v)||local&&touched[id]?.[local]?.includes(type))write(state,key,v,initial);
+      }
+    }
+    function shadow(state,fields){
+      state.shadow={};
+      for(const [key,c] of Object.entries(state.cells)){
+        const v=winner(key,c),actual=fields.get(key);
+        if(!eq(v,actual))state.shadow[key]=actual===undefined?[]:[actual];
+      }
+    }
+    function applyFields(data,idx,state,blocked,changed,scope){
+      const p=data.settings[prefs],perRoom=new Map(),commands=new Map();
+      for(const key of Object.keys(state.cells).sort()){
+        const [type,id,k,t]=keyParts(key),v=winner(key,state.cells[key]);
+        if(type==='shortcut'){
+          if(!changed.has(id))continue;
+          if(id==='common'?!scope.common||!idx.rooms.size:!idx.rooms.has(id)){blocked.add(key);continue}
+          if(!commands.has(id))commands.set(id,[]);
+          commands.get(id).push([k,v]);continue;
+        }
+        if(!changed.has(id))continue;
+        if(!idx.rooms.has(id)){blocked.add(key);continue}
+        if(!perRoom.has(id))perRoom.set(id,[]);
+        perRoom.get(id).push({key,type,k,t,v});
+      }
+      for(const [id,list] of commands){
+        const enabled=list.filter(x=>x[1]).map(x=>x[0]),removed=list.filter(x=>!x[1]).map(x=>x[0]);
+        if(id==='common')p.common=enabled;else p.rooms[id]=enabled;
+        if(removed.length)(p.removed??={})[id]=removed;
+        else if(p.removed)delete p.removed[id];
+      }
+      for(const [id,list] of perRoom){
+        const {r,byPiece,requests}=idx.rooms.get(id),e=r.edits;
+        let serial=e.version||0;
+        const picks=new Map(r.picks),groups=new Map(),apart=[],members=new Map(),rules=[],scopes=new Map(),retired=[];
+        // Older edits can store a name without a person record. Import only
+        // explicit people, or the next checkpoint would echo a new edit.
+        for(const {type,k:name,v} of list)if(type==='person'&&v){
+          const people=e.writerPeople??=[];
+          if(!people.some(p=>p.name===name)){
+            let i=people.length+1;while(people.some(v=>v.id==='p'+i))i++;
+            people.push({name,id:'p'+i});
+          }
+        }
+        const people=new Map((e.writerPeople||[]).map(p=>[p.name,p.id]));
+        for(const row of list){
+          const {key,type,k,t,v}=row;
+          if(type==='person')continue;
+          if(type==='member'){if(v)members.set(k,row)}
+          else if(type==='apart'){if(v)apart.push(k)}
+          else if(type==='retired'){if(v)retired.push(k)}
+          else if(type==='scope'){
+            if(!v)continue;
+            if(!byPiece.has(t)){blocked.add(key);continue}
+            if(!scopes.has(k))scopes.set(k,[]);
+            scopes.get(k).push(byPiece.get(t));
+          }else if(type==='rule'){if(v)rules.push(row)}
+          else if(type==='pick'){
+            const entry=requests.get(k);
+            if(!entry||v&&entry.response?.id!==v){blocked.add(key);continue}
+            if(v)picks.set(entry.request.id,v);else picks.delete(entry.request.id);
+          }else{
+            const local=byPiece.get(k);
+            if(!local){blocked.add(key);continue}
+            const value=e[local]??={};
+            if(type==='author'){
+              if(v===null){delete value.author;delete value.person;value.authorCleared=true}
+              else{
+                value.author=v;value.authorCleared=false;
+                if(people.has(v))value.person=people.get(v);else delete value.person;
+              }
+            }else value[type]=v;
+          }
+        }
+        r.picks=[...picks];
+        for(const {key,v} of members.values()){
+          const main=members.get(norm(v.label))?.v;
+          if(!main||main.name!==main.label||main.label!==v.label){blocked.add(key);continue}
+          if(!groups.has(v.label)){
+            const old=e.directory?.groups.find(g=>g.label===v.label);
+            groups.set(v.label,{id:old?.id||'g'+(++serial),label:v.label,names:[v.label],deleted:main.deleted});
+          }
+          if(v.name!==v.label)groups.get(v.label).names.push(v.name);
+        }
+        for(const g of groups.values()){
+          const names=new Set(g.names.map(norm));
+          for(const pair of apart){
+            const [a,b]=JSON.parse(pair);
+            if(names.has(a)&&names.has(b)){
+              const remove=norm(g.label)===b?a:b;
+              g.names=g.names.filter(n=>norm(n)!==remove);
+              blocked.add(json(['member',id,remove]));
+            }
+          }
+        }
+        if(e.directory||members.size||apart.length)e.directory={groups:[...groups.values()],apart};
+        if(retired.length||e.retiredRules)e.retiredRules=retired;
+        const next=[],old=e.authorRules||[];
+        for(const {key,k,v} of rules){
+          const identity=Archive.ruleKey(v),ids=scopes.get(k)||[],historic=old.filter(x=>ruleId(x)===k);
+          const same=next.filter(x=>Archive.ruleKey(x)===identity);
+          const chain=v.type==='alias'&&next.some(x=>x.type==='alias'&&(norm(x.to)===norm(v.from)||norm(x.from)===norm(v.to)));
+          if(retired.includes(identity)||chain||apart.includes(json([norm(v.from),norm(v.to)].sort()))){
+            blocked.add(key);continue;
+          }
+          const occupied=new Set(same.flatMap(x=>x.ids)),valid=ids.filter(x=>!occupied.has(x));
+          const future=v.future&&!same.some(x=>x.until==null);
+          if(future!==v.future||valid.length!==ids.length)blocked.add(key);
+          if(!valid.length&&!future){blocked.add(key);continue}
+          const prior=historic[0],after=r.catalog.serial;
+          // Preserve local, dormant references, but never guess a new piece ID.
+          for(const h of historic)for(const x of h.ids)if(!idx.rooms.get(id).byId.has(x))valid.push(x);
+          const out={type:v.type,from:v.from,to:v.to,ids:unique(valid),after,until:future?null:after,
+            id:prior?.id??++serial};
+          if(people.has(v.to))out.person=people.get(v.to);
+          if(v.type==='same'){out.key=v.key;out.ask=v.ask}
+          next.push(out);
+        }
+        if(old.length||next.length)e.authorRules=next;
+        if(serial)e.version=serial;
+      }
+    }
+    async function known(idx,state){
+      const fields=[];
+      for(const [key,cell] of Object.entries(state.cells))fields.push([await digest(key),cell.clock,await digest(json(cell))]);
+      const sources=[...idx.inventory,...state.held.map(x=>x.hash)];
+      return {format,account:state.account,device:state.device,sources:unique(sources).sort(),needs:idx.needs.sort(),
+        fields:fields.sort(([a],[b])=>a<b?-1:a>b?1:0)};
+    }
+    async function send(idx,state,peer,scope){
+      if(peer)check(peer.format===format&&peer.account===state.account&&device(peer.device)&&peer.device!==state.device&&
+        Array.isArray(peer.fields)&&peer.fields.every(v=>Array.isArray(v)&&tag(v[0])&&object(v[1])&&
+          Object.entries(v[1]).every(([id,n])=>device(id)&&num(n))&&tag(v[2]))&&Array.isArray(peer.sources)&&peer.sources.every(tag),'peer');
+      const entries=new Set(peer?.sources),fields=new Map((peer?.fields||[]).map(v=>[v[0],v])),rooms=[],cells=[];
+      // Repair an older receiver's lost markers without resending originals.
+      check(peer?.needs==null||Array.isArray(peer.needs)&&peer.needs.every(tag),'peer');
+      const needs=new Set(peer?.needs),readable=[];
+      for(const info of idx.rooms.values()){
+        for(const x of info.entries)if(x.readable&&entries.has(x.hash)&&needs.has(x.hash))readable.push(x.hash);
+        const missing=info.entries.filter(x=>!entries.has(x.hash));
+        if(missing.length||!entries.has(info.roomTag))rooms.push(slice(info,missing));
+      }
+      for(const h of state.held)if(!entries.has(h.hash))rooms.push(copy(h.room));
+      for(const [key,c] of Object.entries(state.cells)){
+        const seen=fields.get(await digest(key));
+        if(seen&&Object.entries(c.clock).every(([id,n])=>seen[1][id]>=n)){
+          if(Object.entries(seen[1]).some(([id,n])=>n>(c.clock[id]||0))||seen[2]===await digest(json(c)))continue;
+        }
+        cells.push([key,c]);
+      }
+      if(!rooms.length&&!cells.length&&!readable.length)return null;
+      if(!scope.common)for(const r of rooms)delete r.book.commands;
+      const body={format,account:state.account,device:state.device,rooms,cells};
+      if(readable.length)body.readable=readable;
+      safe(body);
+      const packet=json({...body,checksum:await digest(json(body))});
+      check(new TextEncoder().encode(packet).length<=Archive.limit,'size');
+      return packet;
+    }
+    async function receive(data,state,packet,idx,changed,scope){
+      check(typeof packet==='string'&&packet.length<=Archive.limit&&new TextEncoder().encode(packet).length<=Archive.limit,'size');
+      const {checksum,...b}=JSON.parse(packet);
+      safe(b);
+      check(b.format===format&&checksum===await digest(json(b)),'checksum');
+      check(b.account===state.account&&device(b.device)&&b.device!==state.device,'account');
+      check(Array.isArray(b.cells)&&Array.isArray(b.rooms),'packet');
+      // A room can have local preferences before its first collection.
+      // Include those only once a matching room arrives, before merging edits.
+      const arriving=new Set();
+      for(const r of b.rooms){
+        checkAccount(r,state.account);
+        if(!idx.rooms.has(r.id)&&!scope.blocked.has(r.id))arriving.add(r.id);
+      }
+      if(arriving.size)shortcuts(data.settings[prefs],(parts,value)=>{
+        const key=json(parts);
+        if(arriving.has(parts[1])&&!state.cells[key])write(state,key,value,true);
+      });
+      const keys=new Set();
+      for(const item of b.cells){
+        check(Array.isArray(item)&&item.length===2&&text(item[0])&&!keys.has(item[0]),'field');
+        const [key,c]=item;keys.add(key);validateCell(key,c);
+        const id=keyParts(key)[1];
+        if(scope.blocked.has(id)||id==='common'&&!scope.common)continue;
+        const own=state.cells[key];
+        check((c.clock[state.device]||0)<=(own?.clock[state.device]||0),'clock');
+        const next=join(own,c);
+        if(!eq(own,next))changed.add(keyParts(key)[1]);
+        state.cells[key]=next;
+      }
+      if(b.readable!=null){
+        check(Array.isArray(b.readable)&&b.readable.every(tag),'packet');
+        const offered=new Set(b.readable),needed=new Set(idx.needs);
+        for(const {r,entries} of idx.rooms.values()){
+          const restored=entries.filter(x=>needed.has(x.hash)&&offered.has(x.hash)).map(x=>x.e.request.id);
+          if(restored.length)r.book.imported=unique([...(r.book.imported||[]),...restored]);
+        }
+        idx.needs=idx.needs.filter(hash=>!offered.has(hash));
+      }
+      if(!b.rooms.length)return idx;
+      const incoming=[],batches=[];
+      for(const r of b.rooms){
+        check(!r.position&&!r.picks.length&&!Object.keys(r.edits).length,'packet');
+        if(scope.blocked.has(r.id))continue;
+        // Earlier 0.7.2 packets did not carry the reading marker.
+        if(r.book.imported===undefined)r.book.imported=r.book.entries.filter(e=>e.state==='active').map(e=>e.request.id);
+        let batch=batches.find(batch=>!batch.has(r.id));
+        if(!batch){batch=new Map();batches.push(batch)}
+        batch.set(r.id,r);
+      }
+      for(const batch of batches){
+        const source=sourceData([...batch.values()]);
+        // Keep this merge strictly additive. Current rules are rebuilt from
+        // shared piece IDs, not expanded via freshly allocated d numbers.
+        const plan=await Archive.plan(data,source);
+        incoming.push(...(await index(source,state.account)).rooms.values());
+        for(const next of plan.updates){
+          changed.add(next.id);
+          const i=data.rooms.findIndex(x=>x.id===next.id);
+          if(i<0)data.rooms.push(next);else data.rooms[i]=next;
+        }
+      }
+      idx=await index(data,state.account);
+      const held=new Map(state.held.map(h=>[h.hash,h]));
+      for(const info of incoming)for(const x of info.entries)if(!idx.inventory.has(x.hash)){
+        held.set(x.hash,{hash:x.hash,room:slice(info,[x])});
+      }
+      state.held=[...held.values()].filter(h=>!idx.inventory.has(h.hash));
+      return idx;
+    }
+    async function run(local,previous,touched,account,operation,arg){
+      check(RoomOwner.valid(account),'account');
+      const profiles={...previous?.profiles};
+      if(previous){
+        check(previous.format===format&&RoomOwner.valid(previous.account)&&device(previous.device),'account');
+        const active={...previous};delete active.profiles;
+        profiles[active.account]=active;
+      }
+      const initial=!profiles[account],state=initial?blank(account):copy(profiles[account]);
+      delete profiles[account];
+      check(state.format===format&&state.account===account&&device(state.device),'account');
+      const {data,scope}=await select(local,state,operation,arg,Object.keys(profiles).length>0);
+      let idx=await index(data,account);
+      const apply=operation==='receive'||operation==='resolve'||operation==='verify';
+      const stamp=r=>json([r.book.revision,r.book.imported,r.picks,r.edits]);
+      const before=apply?new Map(data.rooms.map(r=>[r.id,stamp(r)])):null,config=json(data.settings[prefs]);
+      const changed=new Set(),fields=project(data,idx,scope);
+      if(operation==='verify'&&arg.status==='confirmed')before.delete(arg.room);
+      capture(state,fields,idx,touched,initial);
+      if(operation==='receive')idx=await receive(data,state,arg,idx,changed,scope);
+      else if(operation==='resolve'){
+        const c=visible(state,idx,scope).cells[arg.key];
+        check(c&&eq(c.clock,arg.clock)&&c.heads.some(h=>eq(h.value,arg.value)),'changed');
+        write(state,arg.key,arg.value);
+        changed.add(keyParts(arg.key)[1]);
+      }else check(operation==='status'||operation==='send'||operation==='verify','operation');
+      if(changed.size){
+        const blocked=new Set((state.pending||[]).filter(k=>!changed.has(keyParts(k)[1])));
+        applyFields(data,idx,state,blocked,changed,scope);
+        state.pending=[...blocked].sort();
+        await Archive.validate({rooms:data.rooms.filter(r=>changed.has(r.id)),settings:data.settings});
+      }
+      const view=visible(state,idx,scope);
+      const oldShadow=state.shadow;
+      shadow(view,changed.size?project(data,idx,scope):fields);
+      state.shadow=view.shadow;
+      for(const [key,v] of Object.entries(oldShadow))if(!view.cells[key])state.shadow[key]=v;
+      if(Object.keys(profiles).length)state.profiles=profiles;
+      check(new TextEncoder().encode(json(state)).length<=Archive.limit,'size');
+      const updates=apply?data.rooms.filter(r=>before.get(r.id)!==stamp(r)):[];
+      for(const r of updates){
+        r.book.revision++;
+        if(operation!=='verify')r.edits.version=(r.edits.version||0)+1;
+      }
+      const changes=config===json(data.settings[prefs])?[]:[[prefs,data.settings[prefs]]];
+      const conflicts=[];
+      for(const [key,c] of Object.entries(view.cells))if(unique(c.heads.map(h=>json(h.value))).length>1)
+        conflicts.push({key,clock:c.clock,values:c.heads.map(h=>h.value)});
+      const existing=new Set(scope.reports.map(r=>r.id));
+      for(const {r} of idx.rooms.values())if(!existing.has(r.id))
+        scope.reports.push({id:r.id,status:'matched',source:'received',diaries:Archive.summary(sourceData([r])).diaries});
+      const ownership={rooms:scope.reports,common:scope.common&&idx.rooms.size>0,
+        deferredRooms:scope.blocked.size,deferredDiaries:0,unreadable:0};
+      for(const r of scope.reports)if(scope.blocked.has(r.id)){
+        if(r.diaries==null)ownership.unreadable++;else ownership.deferredDiaries+=r.diaries;
+      }
+      const result={manifest:await known(idx,view),conflicts,held:view.held.map(x=>x.hash),ownership,
+        pending:(state.pending||[]).filter(key=>!scope.blocked.has(keyParts(key)[1]))};
+      if(operation==='send')result.packet=await send(idx,view,arg,scope);
+      for(const r of updates){
+        const i=local.rooms.findIndex(x=>x.id===r.id);
+        if(i<0)local.rooms.push(r);else local.rooms[i]=r;
+      }
+      return {state,updates,changes,result};
+    }
+    return {run,join,blank,validateCell};
+  })();
+
 
 
   const host = document.createElement('div');
@@ -8886,6 +9542,29 @@ const DiaryTypeset=(()=>{
     const names=[...Object.keys(stores),'authors'];
     const journal='crackHistory.restore.pending.v1',epoch='crackHistory.restore.epoch.v1',marker='@moabom.restore.v1';
     const {check}=Archive;
+    const replica='@moabom.exchange.v1',intent='@moabom.intent.v1/';
+    // Only activated installations need intent markers. Save in the same
+    // transaction, including edits that change back before the next session.
+    function note(tx,id,prior,next){
+      const store=tx.objectStore('authors'),enabled=store.getKey(replica);
+      enabled.onsuccess=()=>{
+        if(!enabled.result)return;
+        const req=store.get(intent+id);
+        req.onsuccess=()=>{
+          const marks=req.result||{};
+          let dirty=false;
+          for(const [key,v] of Object.entries(next)){
+            if(!/^d[1-9]\d*$/.test(key))continue;
+            for(const f of ['title','author','favorite','excluded']){
+              if(v[f]===prior[key]?.[f]&&(f!=='author'||!!v.authorCleared===!!prior[key]?.authorCleared))continue;
+              const fields=marks[key]??=[];
+              if(!fields.includes(f)){fields.push(f);dirty=true}
+            }
+          }
+          if(dirty)store.put(marks,intent+id);
+        };
+      };
+    }
     let generation,disabled=false;
     const get=k=>GM_getValue(k,null);
     const put=(k,v)=>{
@@ -8930,10 +9609,15 @@ const DiaryTypeset=(()=>{
             try{result=f()}catch(e){failure=e;tx.abort()}
           }
           ops.at(-1)[2].onsuccess=()=>finish(()=>{
-            const map=new Map();
+            const map=new Map(),meta={state:null,touched:{}};
             for(const [name,keys,values] of ops){
               keys.result.forEach((id,i)=>{
-                if(name==='authors'){check(id===marker&&typeof values.result[i]==='string','storage');return}
+                if(name==='authors'){
+                  if(id===replica)meta.state=values.result[i];
+                  else if(typeof id==='string'&&id.startsWith(intent)&&Archive.roomId(id.slice(intent.length)))meta.touched[id.slice(intent.length)]=values.result[i];
+                  else check(id===marker&&typeof values.result[i]==='string','storage');
+                  return;
+                }
                 check(Archive.roomId(id),'storage');
                 if(!map.has(id))map.set(id,{id,picks:[],edits:{}});
                 map.get(id)[stores[name]]=values.result[i];
@@ -8942,7 +9626,7 @@ const DiaryTypeset=(()=>{
             const rooms=[...map.values()];
             check(rooms.every(r=>r.book),'storage');
             const settings=readSettings();
-            return work({rooms,settings},store);
+            return work({rooms,settings},store,meta);
           });
         });
       }finally{db.close()}
@@ -8983,19 +9667,21 @@ const DiaryTypeset=(()=>{
       check(s&&s===session&&s.id===room()&&!s.testing&&!s.loading&&!s.writing&&!s.savingBook&&!run?.busy&&!s.stale,'busy');
       check(s.settingsOK&&s.loaded,'storage');
     }
-    async function snapshot(s){
+    async function snapshot(s,exchange=false){
       available(s);
-      const raw=await transaction('readonly',data=>JSON.stringify(data));
+      const {raw,meta}=await transaction('readonly',(data,store,meta)=>({raw:JSON.stringify(data),meta}));
       check(raw.length<=Archive.limit,'size');
       const data=JSON.parse(raw);
       // A pre-index library can be projected for export without updating IDB.
       for(const r of data.rooms)if(!r.catalog){
         const p=data.settings[gmKey],list=commands([...p.common,...(p.rooms[r.id]||[])].join('\n')).sort((a,b)=>b.length-a.length);
-        const indexed=await indexBook({id:r.id,book:r.book,edits:r.edits},r.book,list,r.position);
-        r.catalog=indexed.catalog;r.edits=indexed.edits;r.position=indexed.position;
+        try{
+          const indexed=await indexBook({id:r.id,book:r.book,edits:r.edits},r.book,list,r.position);
+          r.catalog=indexed.catalog;r.edits=indexed.edits;r.position=indexed.position;
+        }catch(e){if(!exchange)throw e}
       }
       available(s);
-      return {raw,data};
+      return {raw,data,meta};
     }
     async function prepare(s,file){
       available(s);
@@ -9012,9 +9698,15 @@ const DiaryTypeset=(()=>{
       const token=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
       let started=false;
       try{
-        await transaction('readwrite',(data,store)=>{
+        await transaction('readwrite',(data,store,meta)=>{
           available(s);
           check(stillHere()&&JSON.stringify(data)===raw,'changed');
+          if(plan.replica){
+            check(JSON.stringify(meta)===plan.baseline,'changed');
+            const authors=store('authors');
+            if(JSON.stringify(meta.state)!==JSON.stringify(plan.replica))authors.put(plan.replica,replica);
+            for(const id of plan.consumed)authors.delete(intent+id);
+          }
           if(!updates.length&&!changes.length)return;
           const writes=changes.map(([k,v])=>[k,get(k),JSON.stringify(v)]);
           writes.push([epoch,generation,token]);
@@ -9040,7 +9732,24 @@ const DiaryTypeset=(()=>{
       }
       return started;
     }
-    return {save,current,boot,apply,prepare,snapshot,available,get blocked(){return disabled}};
+    // The future transport supplies a verified account binding. No global API,
+    // message listener, service endpoint, or automatic enrollment.
+    async function exchange(account,operation,arg){
+      const s=session;
+      available(s);
+      if(s.positionSave)await s.positionSave;
+      const {raw,data,meta}=await snapshot(s,true);
+      const baseline=JSON.stringify(meta);
+      const {state,updates,changes,result}=await Exchange.run(data,meta.state,meta.touched,account,operation,arg);
+      const consumed=result.ownership.rooms.filter(r=>r.status==='matched'&&meta.touched[r.id]).map(r=>r.id);
+      const changed=await apply({s,raw,updates,changes,replica:state,baseline,consumed},()=>session===s);
+      if(changed&&s===session){
+        s.restored=true;s.dirty=false;
+        reset();await session.ready;
+      }
+      return {...result,changed};
+    }
+    return {save,current,boot,apply,prepare,snapshot,available,note,exchange,get blocked(){return disabled}};
   })();
 
 
@@ -9126,8 +9835,16 @@ const DiaryTypeset=(()=>{
       if(config.schema!==1 || !Array.isArray(config.common) || !config.rooms) throw Error();
       if(save) {
         const prior=[config.common,config.rooms[active]||[]];
-        config.common=commands(btn('common').value);
-        config.rooms[active]=commands(btn('local').value);
+        // A second open editor may be looking at an older list. Apply only
+        // the additions and removals made relative to the lists shown here.
+        function reconcile(input,i){
+          const shown=session.commandBase?.[i],now=prior[i];
+          if(!shown||!reader.open&&panel.hidden||JSON.stringify(shown)===JSON.stringify(now))return input;
+          return [...new Set([...input.filter(x=>!shown.includes(x)||now.includes(x)),
+            ...now.filter(x=>!shown.includes(x))])];
+        }
+        config.common=reconcile(commands(btn('common').value),0);
+        config.rooms[active]=reconcile(commands(btn('local').value),1);
         // An explicit shortcut removal must survive a later import of an older file.
         for(const [i,k] of ['common',active].entries()){
           const next=i?config.rooms[k]:config.common;
@@ -9139,6 +9856,8 @@ const DiaryTypeset=(()=>{
         Vault.save(gmKey,encoded);
         if(GM_getValue(gmKey,'')!==encoded) throw Error();
       }
+      session.commandBase=[config.common,config.rooms[active]||[]];
+      session.removedCommands=new Set([...(config.removed?.common||[]),...(config.removed?.[active]||[])].map(slashName));
       btn('common').value=config.common.join('\n');
       btn('local').value=(config.rooms[active]||[]).join('\n');
       session.settingsOK=true;
@@ -9164,9 +9883,10 @@ const DiaryTypeset=(()=>{
     s.excluded=0;
     s.deleted=0;
     s.unlinked=0;
+    s.importedCommands=importedCommands(s);
     for(const e of s.book?.entries||[]) {
       if(e.state==='deleted') {s.deleted++;continue;}
-      if(!e.inputs.some(f=>detect(f.text,keys,f.shortcut))) {s.excluded++;continue;}
+      if(!s.importedCommands.has(e.request.id)&&!e.inputs.some(f=>detect(f.text,keys,f.shortcut))){s.excluded++;continue}
       if(e.response) s.visible.push(e);
       else {
         s.unlinked++;
@@ -9175,11 +9895,18 @@ const DiaryTypeset=(()=>{
     }
     s.visible.sort((a,b)=>a.request.number-b.request.number);
   }
+  function canRefresh(s){
+    return !!(keys.length||s.importedCommands?.size);
+  }
+  function savedUnits(s){
+    return [...s.visible,...(s.checks||[])].sort((a,b)=>a.request.number-b.request.number)
+      .flatMap(e=>readingUnits(e,undefined,s.importedCommands?.get(e.request.id)));
+  }
   // 표시 단위와 원본 데이터를 분리한다. 이후 한 응답에서 여러 항목을 반환할 수 있다.
-  function readingUnits(entry,override) {
+  function readingUnits(entry,override,fallback) {
     const {request,response}=entry;
     const hit=entry.inputs.map(f=>detect(f.text,keys,f.shortcut)).find(Boolean);
-    const key=typeof override==='string'?override:hit?.key||'요청';
+    const key=typeof override==='string'?override:hit?.key||(typeof fallback==='string'&&fallback)||'요청';
     const prompt=request.text.replace(token,' ').replace(/\s+/g,' ').trim();
     const short=prompt.startsWith(slashName(key)) ? prompt.slice(slashName(key).length).replace(/^[\s:：]+/,'') : prompt;
     const label=short && short.length<=64 ? short : key.replace(/^\//,'')+' · 요청 #'+request.number;
@@ -10591,7 +11318,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     readerStatus();
     if(s.drawn===s.visible) return;
     s.drawn=s.visible;
-    s.units=[...s.visible,...(s.checks||[])].sort((a,b)=>a.request.number-b.request.number).flatMap(readingUnits);
+    s.units=savedUnits(s);
     s.responses=s.units;
     s.readyList=false;
     s.resume=s.position;
@@ -10658,11 +11385,11 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     shelf.changed();
     btn('rNotice').hidden=!notice;
     btn('rEmptyTitle').textContent=s.loading?'일기장을 여는 중입니다':busy?'대화를 확인하고 있습니다':
-      !keys.length?'일기 단축어를 등록하세요':s.book?'표시할 응답이 없습니다':'첫 일기를 불러오세요';
-    btn('rHelp').textContent=!keys.length?'이 방에서 일기를 요청할 때 사용하는 단축어를 설정해 주세요.':
+      !canRefresh(s)?'일기 단축어를 등록하세요':s.book?'표시할 응답이 없습니다':'첫 일기를 불러오세요';
+    btn('rHelp').textContent=!canRefresh(s)?'이 방에서 일기를 요청할 때 사용하는 단축어를 설정해 주세요.':
       s.unlinked?'연결하지 못한 요청이 있습니다. 관리에서 수집 결과를 확인하세요.':
       s.book?'단축어 설정을 확인하거나 갱신해서 새 기록을 찾아보세요.':'이 방에서 등록한 단축어를 찾아 응답 원문을 모아 드립니다.';
-    btn('rAction').textContent=busy?'중단':!keys.length?'단축어 설정':s.unlinked||s.error?'수집 관리':action;
+    btn('rAction').textContent=busy?'중단':!canRefresh(s)?'단축어 설정':s.unlinked||s.error?'수집 관리':action;
     btn('rAction').disabled=!!waiting;
     fillFirst(s);
   }
@@ -10794,7 +11521,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
       }
       return btn('start').click();
     }
-    if(!keys.length)return manage(true);
+    if(!canRefresh(s))return manage(true);
     s.recent=true;
     try{btn('start').click()}finally{s.recent=false}
   }
@@ -10889,7 +11616,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
   btn('rManage').onclick=()=>manage();
   btn('rExit').onclick=closeReader;
   btn('rSync').onclick=firstCollect;
-  btn('rAction').onclick=()=>!run?.busy && session.book && keys.length && (session.error||session.unlinked)?manage():firstCollect();
+  btn('rAction').onclick=()=>!run?.busy && session.book && canRefresh(session) && (session.error||session.unlinked)?manage():firstCollect();
   btn('rPrev').onclick=()=>pick(session.index-1);
   btn('rNext').onclick=()=>pick(session.index+1);
   btn('rSize').onclick=()=>popover(btn('rPopover').hidden);
@@ -11050,6 +11777,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
         const next=reconcileBook(s.book,snap,current,merged);
         next.commands=JSON.stringify(commands);
         next.authorEvidence=AuthorEvidence.capture(s.book,next,current,commands);
+        RoomOwner.capture(s.book,next,current.rows);
         const indexed=await indexBook(s,next,commands,s.resume||s.position);
         next.changes=recordChanges(s,next,indexed);
         const result=await library(s.id,stored=>{
@@ -11085,9 +11813,9 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
   }
   btn('retry').onclick=persist;
   function updateAnalysis() {
-    if(run && !run.busy) analyze(run,keys);
+    if(run && !run.busy) analyze(run,keys,null,session.importedCommands);
     const s=run?.d.diary;
-    btn('totals').textContent=!keys.length ? '단축어 설정에서 사용할 명령을 등록하세요.' :
+    btn('totals').textContent=!canRefresh(session) ? '단축어 설정에서 사용할 명령을 등록하세요.' :
       !s ? '등록 단축어 '+keys.length+'개 · 수집 후 자동 분석' :
       (run.d.partial?'최근 조회 구간 · ':run.d.complete?'':'미완료 구간 · ')+'요청 '+s.requests+' · 연결 '+s.linked+' · 미연결 '+s.unlinked;
     btn('copy').textContent='진단 복사';
@@ -11233,7 +11961,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     if(busy && run.rows.length) return;
     updateAnalysis();
     if(!busy && run?.d.complete) {
-      view=keys.length?'pairs':'all';
+      view=canRefresh(session)?'pairs':'all';
       persist();
     } else if(session.book) view='library';
     if(!busy || view!=='library') showRows(0);
@@ -11960,7 +12688,7 @@ function extractCast(sources) {
     }
     verify();
     const live=!!readerInSync(s),origins=new Map(),entries=[],cards=new Map();
-    const units=live?s.responses:[...visible,...(s.checks||[])].sort((a,b)=>a.request.number-b.request.number).flatMap(readingUnits);
+    const units=live?s.responses:savedUnits(s);
     let analysis=live?s.authors:null;
     const evidence=live?analysis.ctx:AuthorEvidence.restore(book,commands);
     if(live){
@@ -11991,7 +12719,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.7.1',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.7.2',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -12012,7 +12740,7 @@ function extractCast(sources) {
       catch{data.errors.push({number:item.source.request.number,reason:'responseReportFailed'})}
     }
     for(const e of book.entries)if(!ids.has(e.request.id)){
-      const match=e.inputs.some(f=>detect(f.text,commands,f.shortcut));
+      const match=s.importedCommands?.has(e.request.id)||e.inputs.some(f=>detect(f.text,commands,f.shortcut));
       const scope=e.state==='deleted'?'absentOrOffPath':!match?'excluded':'unlinked';
       const rows=s.catalog?.groups[responseKey(e)]?.rows||[];
       data.otherRequests.push({...requestReport(e,commands,e.state==='active'?ctx.requestChanges.get(e.request.number):null,raw&&scope==='unlinked'),scope,
@@ -12553,7 +13281,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
     const shared=document.createElement('style');shared.textContent=bodyCSS;root.append(shared);
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.7.1',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.7.2',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -13630,7 +14358,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
         st.welcome=true;fillFirst(session);firstCollect();progress();
         if(!run){draw();progress()}return;
       }
-      if(!keys.length){st.settings=true;st.sub=2;draw();return}
+      if(!canRefresh(session)){st.settings=true;st.sub=2;draw();return}
       if(full)btn('start').click();else firstCollect();
       draw();
     }

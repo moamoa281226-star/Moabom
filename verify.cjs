@@ -436,9 +436,11 @@ assert.ok(fallback.reader.includes('<p>앞\n**글**\n끝</p>'));
 // requests, and number the source and target in opposite orders.
 async function checkArchive(){
  const crypto=require('node:crypto').webcrypto;
- const {Archive,indexBook}=Function('crypto','keys',js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+
-   js.slice(js.indexOf('  function readingUnits('),js.indexOf('  const reader=btn('))+
-   ';return {Archive,indexBook}')(crypto,['/일기']);
+ const localKeys=['/일기'];
+ const {Archive,indexBook,Exchange,RoomOwner,fingerprint,filterSaved,savedUnits,analyze,buildBook,reconcileBook}=
+   Function('crypto','keys',js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+
+   js.slice(js.indexOf('  function filterSaved('),js.indexOf('  const reader=btn('))+
+   ';return {Archive,indexBook,Exchange,RoomOwner,fingerprint,filterSaved,savedUnits,analyze,buildBook,reconcileBook}')(crypto,localKeys);
  const id='b'.repeat(24),key='crackHistory.preferences.v1';
  async function fixture(numbers){
    const entries=numbers.map(n=>{
@@ -568,5 +570,173 @@ async function checkArchive(){
  assert.equal(guarded.stats.peopleHeld,1);
  assert.equal(show(guarded,1).group,'Ann');
  assert.equal(show(guarded,2).group,'Ann');
+ // Exercise the production exchange without credentials, browser data or a network.
+ const account='1.2.3';
+ async function profile(numbers){
+   const data=await fixture(numbers),r=data.rooms[0];
+   r.book.authorEvidence={version:1,room:id,account,start:1,end:r.book.count,rows:[]};
+   if(!numbers.length){data.rooms=[];data.settings[key].common=[]}
+   let state;
+   return {data,run:async(op='status',arg)=>{
+     const result=await Exchange.run(data,state,{},account,op,arg);
+     state=result.state;
+     return result.result;
+   }};
+ }
+ const send=async(x,y)=>(await x.run('send',(await y.run()).manifest)).packet;
+ const push=async(x,y)=>{const packet=await send(x,y);if(packet)return y.run('receive',packet)};
+ const pc=await profile([1,2]),phone=await profile([]),tablet=await profile([2,1]);
+ pc.data.rooms[0].edits.d1={title:'산책',favorite:true,author:'가람'};
+ pc.data.settings[key].preferences.reading={size:24};
+ const first=await send(pc,phone);
+ await phone.run('receive',first);
+ assert.equal(phone.data.rooms[0].book.entries.length,2);
+ assert.equal(phone.data.rooms[0].edits.d1.author,'가람');
+ assert.equal(phone.data.rooms[0].edits.writerPeople,undefined);
+ assert.equal(phone.data.settings[key].preferences.reading,undefined);
+ assert.equal(await send(phone,pc),null);
+ await push(pc,tablet);
+ assert.equal(tablet.data.rooms[0].edits.d2.title,'산책');
+ phone.data.rooms[0].edits.d1.favorite=false;
+ pc.data.rooms[0].edits.d1.title='공원';
+ const delta=await send(phone,pc);
+ assert.equal(JSON.parse(delta).rooms.length,0);
+ assert.equal(JSON.parse(delta).cells.length,1);
+ await pc.run('receive',delta);await push(pc,phone);await phone.run('receive',first);
+ assert.deepEqual(phone.data.rooms[0].edits.d1,{favorite:false,title:'공원',author:'가람',authorCleared:false});
+ pc.data.rooms[0].edits.d1.title='왼쪽';
+ phone.data.rooms[0].edits.d1.title='오른쪽';
+ const clash=await push(pc,phone);await push(phone,pc);
+ assert.deepEqual(clash.conflicts[0].values.slice().sort(),['오른쪽','왼쪽'].sort());
+ assert.equal(phone.data.rooms[0].edits.d1.title,pc.data.rooms[0].edits.d1.title);
+ await phone.run('resolve',{...clash.conflicts[0],value:'왼쪽'});await push(phone,pc);
+ assert.equal(pc.data.rooms[0].edits.d1.title,'왼쪽');
+ assert.equal((await pc.run()).conflicts.length,0);
+ assert.equal(await send(phone,pc),null);
+ await assert.rejects(phone.run('receive',first.replace('산책','오류')),/checksum/);
+ await assert.rejects(phone.run('send',{...(await pc.run()).manifest,account:'2.3.4'}),/peer/);
+ // Synthetic legacy rooms, no live identity lookup or access to user files.
+ const other='2.3.4',oldId='c'.repeat(24),foreignId='d'.repeat(24);
+ async function oldRoom(room,n){
+   const r=(await fixture([n])).rooms[0];
+   r.book.id=r.id=room;
+   return r;
+ }
+ const onlyOld=await fixture([1]);
+ assert.equal((await Exchange.run(onlyOld,null,{},account,'send')).result.packet,null);
+ const legacy=await oldRoom(oldId,2),one=await profile([1]);
+ legacy.edits.d1={favorite:true,title:'보류 제목'};
+ one.data.rooms.push(legacy);
+ Object.assign(one.data.settings[key],{common:['/공통'],rooms:{[oldId]:['/이전']},removed:{[oldId]:['/삭제']}});
+ const fileData=(await Archive.decode(await Archive.encode(one.data))).body.data;
+ let current;
+ async function step(op,arg,who=account){
+   const out=await Exchange.run(fileData,current,{},who,op,arg);
+   current=out.state;
+   return out.result;
+ }
+ const seed=JSON.stringify(fileData),part=await step('send');
+ assert.equal(part.ownership.deferredDiaries,1);
+ assert.equal(part.ownership.rooms[1].status,'unknown');
+ assert.equal(JSON.parse(part.packet).rooms.length,1);
+ for(const str of [oldId,'보류 제목','/이전','/삭제','/공통'])assert.ok(!part.packet.includes(str));
+ const receiver=await profile([]);
+ const partial=await receiver.run('receive',part.packet);
+ assert.equal((await step('send',partial.manifest)).packet,null);
+ // Common commands are withheld. Only the received request can use its
+ // saved command, even when a new request contains the same words.
+ await checkImportedReading();
+ async function checkImportedReading(){
+   localKeys.length=0;
+   const received=receiver.data.rooms[0];
+   const countVisible=(r,n)=>{
+     const s={...r};filterSaved(s);assert.equal(savedUnits(s).length,n);
+     return s.importedCommands;
+   };
+   const keep=countVisible(received,1);
+   // Older records with no recognized command use the generic index label.
+   // They must not trigger a repair packet back to the original sender.
+   const generic=await profile([1]);
+   generic.data.settings[key].common=[];
+   const archiveRoom=generic.data.rooms[0];
+   archiveRoom.book.entries[0].inputs=[{text:'기록'}];
+   const genericIndex=await indexBook({catalog:{format:1,groups:{},issues:[],serial:0},edits:{}},archiveRoom.book,[]);
+   archiveRoom.catalog=genericIndex.catalog;
+   const copy=await profile([]);
+   await push(generic,copy);
+   assert.equal(await send(copy,generic),null);
+   const rows=[1,2].flatMap(i=>[
+     {id:'q'+i,role:'user',text:'/일기',raw:{content:'/일기'}},
+     {id:'r'+i,role:'ai',text:received.book.entries[0].response.text,raw:{parentMessageId:'q'+i}}
+   ]).reverse();
+   const run={id,rows,d:{complete:true},seen:new Map(rows.map(v=>[v.id,v])),choices:new Map()};
+   analyze(run,[],null,keep);
+   assert.deepEqual(run.results.map(u=>u.m.id),['q1']);
+   const refreshed=reconcileBook(received.book,buildBook(run),run,new Map());
+   assert.equal(refreshed.entries[0].state,'active');
+   countVisible({...received,book:refreshed},1);
+   countVisible({...received,removedCommands:new Set(['/일기'])},0);
+   countVisible({...received,book:{...received.book,entries:received.book.entries.map(e=>({...e,state:'deleted'}))}},0);
+   const fileCopy=(await Archive.decode(await Archive.encode(receiver.data))).body.data;
+   const existing=await profile([2,1]);
+   existing.data.settings[key].common=[];
+   existing.data.rooms[0].edits.d2={title:'내 제목',favorite:true};
+   const merged=await Archive.plan(existing.data,fileCopy);
+   const room=merged.updates[0];
+   countVisible(room,1);
+   assert.equal(room.catalog.groups['["q1","r1"]'].rows[0].uid,'d2');
+   assert.equal(room.edits.d2.title,'내 제목');
+   assert.equal((await Archive.plan({rooms:[room],settings:merged.settings},fileCopy)).updates.length,0);
+   // The previous build could lose the marker while leaving the source intact.
+   const lost=receiver.data.rooms[0].book;
+   delete lost.imported;lost.entries[0].state='excluded';
+   countVisible(received,0);
+   const repair=await step('send',(await receiver.run()).manifest);
+   assert.equal(JSON.parse(repair.packet).rooms.length,0);
+   assert.equal(JSON.parse(repair.packet).readable.length,1);
+   const fixed=await receiver.run('receive',repair.packet);
+   countVisible(received,1);
+   assert.equal((await step('send',fixed.manifest)).packet,null);
+   localKeys.push('/일기');
+   countVisible({...received,removedCommands:new Set(['/일기'])},1);
+ }
+ for(const status of ['retry','unavailable','different']){
+   await step('verify',{room:oldId,account,status});
+   assert.equal((await step('status')).ownership.rooms[1].status,status);
+   assert.equal((await step('send',partial.manifest)).packet,null);
+ }
+ assert.equal(JSON.stringify(fileData),seed);
+ await assert.rejects(step('verify',{room:oldId,account:other,status:'confirmed'}),/account/);
+ await step('verify',{room:oldId,account,status:'confirmed'});
+ const rest=await step('send',partial.manifest);
+ assert.equal(rest.ownership.deferredRooms,0);
+ assert.deepEqual(JSON.parse(rest.packet).rooms.map(r=>r.id),[oldId]);
+ const full=await receiver.run('receive',rest.packet);
+ assert.equal(receiver.data.rooms[1].edits.d1.title,'보류 제목');
+ assert.equal((await step('send',full.manifest)).packet,null);
+ const reloaded=(await Archive.decode(await Archive.encode(fileData))).body.data;
+ assert.equal((await Exchange.run(reloaded,null,{},account,'status')).result.ownership.deferredRooms,0);
+ const foreign=await oldRoom(foreignId,3);
+ foreign.book.ownership=RoomOwner.binding(foreignId,other);
+ fileData.rooms.push(foreign);
+ const localOnly=await step('send'),switched=await step('send',null,other);
+ assert.equal(localOnly.ownership.rooms[2].status,'different');
+ assert.equal(localOnly.packet.includes(foreignId),false);
+ assert.deepEqual(JSON.parse(switched.packet).rooms.map(r=>r.id),[foreignId]);
+ assert.notEqual(switched.manifest.device,part.manifest.device);
+ assert.equal((await step('status')).manifest.device,part.manifest.device);
+ assert.equal((await step('send')).packet.includes('/공통'),false);
+ foreign.book.authorEvidence={version:1,room:foreignId,account,start:1,end:10,rows:[]};
+ assert.equal((await step('status')).ownership.rooms[2].status,'mixed');
+ assert.equal((await step('send',null,other)).packet,null);
+ const scanned={id,entries:[]},row={id:'q',role:'user',raw:{userId:'synthetic-owner'}};
+ RoomOwner.capture(null,scanned,[row]);
+ assert.equal(scanned.ownership.account,fingerprint(row.raw.userId));
+ assert.ok(!JSON.stringify(scanned).includes(row.raw.userId));
+ const recent={id,entries:[]};
+ RoomOwner.capture(scanned,recent,[]);
+ assert.deepEqual(recent.ownership,scanned.ownership);
+ RoomOwner.capture(scanned,recent,[{...row,raw:{userId:'someone-else'}}]);
+ assert.equal(RoomOwner.inspect(recent).status,'mixed');
 }
 checkArchive().then(()=>console.log('Moabom '+version+' OK',files)).catch(err=>{console.error(err);process.exitCode=1});
