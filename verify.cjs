@@ -31,6 +31,9 @@ const version=field('version');
 assert.match(version,/^\d+\.\d+\.\d+$/);
 assert.equal(js.split("version:'"+version+"'").length,3);
 assert.ok(read('CHANGELOG.md').includes('## '+version+' '));
+// Neither reading surface should install separate artwork controls.
+assert.doesNotMatch(js,/\b(?:connectZoom|openZoom|activeZoom|zoomTargets|zoomOpen|sceneZoom|zPan|zBar|zHint)\b|data-z=|원형 확대/);
+assert.match(js,/touch-action:\s*pan-y pinch-zoom/);
 const url='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.user.js';
 for(const k of ['downloadURL','updateURL'])assert.equal(field(k),url);
 assert.ok(read('README.md').includes('('+url+')'));
@@ -455,6 +458,8 @@ async function checkArchive(){
  b.settings[key].rooms[id]=['/메모'];
  const raw=await Archive.encode(b);
  const {body}=await Archive.decode(raw);
+ assert.equal(body.appVersion,version);
+ assert.equal(body.minReader,'0.7.0');
  assert.deepEqual(body.data,JSON.parse(JSON.stringify(b)));
  await assert.rejects(Archive.decode(raw.replace('새 제목','다른 제목')),/checksum/);
  await assert.rejects(Archive.decode(raw.replace('"formatVersion":1','"formatVersion":9')),/version/);

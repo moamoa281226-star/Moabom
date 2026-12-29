@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.7.0
+// @version      0.7.1
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.7.0', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.7.1', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -7842,7 +7842,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.7.0',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.7.1',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8063,7 +8063,7 @@ const DiaryTypeset=(()=>{
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.7.0',minReader:'0.7.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.7.1',minReader:'0.7.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -9604,189 +9604,6 @@ const DiaryTypeset=(()=>{
   }
 
   // View state belongs to this developer session, never to the reading bookmark.
-  // The loupe is a sibling dialog in the outer shadow. It survives shelf
-  // rerenders but never changes the saved bookmark or the user's font size.
-  let activeZoom;
-  function connectZoom(prose,body,query=''){
-    if(!prose||!body||prose.querySelector('.zoomOpen'))return;
-    const blocks=Array.from(prose.children),ranges=new WeakMap();
-    const compound='.rScene,.figure,.frame,.rGrid,.literal';
-    const lineEnd=at=>{const br=body.indexOf('\n',at);return br<0?body.length:br-(body[br-1]==='\r'?1:0)};
-    for(let i=0;i<blocks.length;i++){
-      const first=blocks[i],mode=first.matches(compound)?'block':
-        first.matches('.code')?'code':first.matches('.art,.fixed')?'art':'';
-      if(!mode||mode!=='block'&&!first.textContent.trim())continue;
-      const points=mode==='block'?[...first.querySelectorAll('[data-at]')]:[first];
-      // Flat code or art runs can contain successive independent frames.
-      // Bound a frame by its own rail, without opening the entire diary.
-      if(mode!=='block'){
-        const rail=/^\s*[┌╔┏╭][─═━]/,close=/^\s*[└╚┗╰][─═━]/;
-        const sel=mode==='code'?'.code':'.art,.fixed';
-        const framed=rail.test(first.textContent);
-        while(i+1<blocks.length){
-          const n=blocks[i+1];
-          if(!n.matches(sel)||n.classList.contains('spaced')||!n.textContent.trim()||
-            rail.test(n.textContent)||framed&&close.test(blocks[i].textContent))break;
-          points.push(n);i++;
-        }
-        if(points.length===1&&first.textContent.length<18)continue;
-      }
-      let from=Infinity,at=-1;
-      for(const p of points){
-        const x=Number(p.dataset.at);
-        if(Number.isInteger(x)&&x>=0&&x<body.length){from=Math.min(from,x);at=Math.max(at,x)}
-      }
-      if(at<0)continue;
-      const end=lineEnd(at);
-      if(end<=from)continue;
-      const opener=document.createElement('span');
-      const label=first.matches('.rGrid')?'표':first.matches('.frame')?'상자':mode==='code'?'코드':'그림';
-      opener.className='zoomOpen';opener.tabIndex=0;
-      opener.setAttribute('role','button');opener.setAttribute('aria-haspopup','dialog');
-      opener.setAttribute('aria-label',label+' 원형 확대 보기');
-      opener.title=label+' 원형 확대 보기';
-      opener.dataset.zoomStart=from;opener.dataset.zoomEnd=end;
-      function enter(e){
-        e.stopPropagation();e.preventDefault();
-        openZoom(prose,opener,body.slice(from,end),label,query.trim());
-      }
-      opener.onclick=enter;
-      opener.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')enter(e)};
-      blocks[i].after(opener);
-      for(const p of points)ranges.set(p,opener);
-    }
-    return ranges;
-  }
-  function openZoom(prose,opener,text,label,query){
-    if(activeZoom||!reader.open)return;
-    const view=document.createElement('dialog'),style=getComputedStyle(prose);
-    const base=parseFloat(style.fontSize)||18;
-    view.className='sceneZoom';view.setAttribute('aria-label',label+' 확대 보기');
-    view.style.setProperty('--paper',style.getPropertyValue('--paper'));
-    view.style.setProperty('--ink',style.color);
-    view.style.setProperty('--label-font',style.fontFamily);
-    view.innerHTML='<div class="zBar"><strong></strong><button type="button" data-z="fit" title="화면에 맞춤 (0)">맞춤</button>'+
-      '<button type="button" data-z="minus" aria-label="축소">−</button><output aria-live="polite"></output>'+
-      '<button type="button" data-z="plus" aria-label="확대">＋</button>'+
-      '<button type="button" data-z="close" aria-label="확대 보기 닫기">×</button></div>'+
-      '<div class="zPan" tabindex="0" role="region" aria-label="확대된 원문"><pre></pre></div>'+
-      '<div class="zHint">손가락이나 방향키로 이동 · 100%는 독서 글자 크기</div>';
-    const pan=view.querySelector('.zPan'),ink=view.querySelector('pre'),pct=view.querySelector('output');
-    view.querySelector('strong').textContent=label+' 원형';
-    if(query){
-      let pos=0;
-      for(const m of text.matchAll(new RegExp(query.replace(/[.*+?^${()}|[\]\\]/g,'\\$&'),'giu'))){
-        const mark=document.createElement('mark');mark.textContent=m[0];
-        ink.append(text.slice(pos,m.index),mark);pos=m.index+m[0].length;
-      }
-      ink.append(text.slice(pos));
-    }else ink.textContent=text;
-    // The Latin monospace font can fall back to a narrower Hangul face.
-    // Reserve the same columns as V5, preserving text, selection and marks.
-    if(text.length<=16384)for(const piece of [...ink.childNodes]){
-      const run=piece.textContent;
-      if(!/[^\x00-\x7f]/.test(run))continue;
-      const frag=document.createDocumentFragment();
-      let end=0;
-      for(const c of DiaryStructureV5.cells(run)){
-        if(c.w!==2||c.v==='\t')continue;
-        if(c.p>end)frag.append(run.slice(end,c.p));
-        const span=document.createElement('span');
-        span.textContent=c.v;
-        frag.append(span);end=c.e;
-      }
-      if(!end)continue;
-      if(end<run.length)frag.append(run.slice(end));
-      if(piece.nodeType===3)piece.replaceWith(frag);else piece.replaceChildren(frag);
-    }
-    const control=k=>view.querySelector('[data-z="'+k+'"]');
-    const parent=prose.closest('article,.pScroll'),oldY=parent.scrollTop,oldWidth=prose.clientWidth;
-    let frame,scale=1,matching=true,observer,done=false;
-    function close(){
-      if(done)return;
-      done=true;activeZoom=null;cancelAnimationFrame(frame);
-      observer?.disconnect();window.removeEventListener('resize',resize);
-      document.fonts?.removeEventListener?.('loadingdone',resize);
-      if(view.open)view.close();
-      view.remove();
-      if(opener.isConnected){
-        opener.focus({preventScroll:true});
-        if(parent.isConnected&&oldWidth===prose.clientWidth)parent.scrollTop=oldY;
-      }else if(reader.open)reader.focus({preventScroll:true});
-    }
-    function change(factor){
-      if(done)return;
-      const maxX=pan.scrollWidth-pan.clientWidth,maxY=pan.scrollHeight-pan.clientHeight;
-      const x=maxX>0?pan.scrollLeft/maxX:.5,y=maxY>0?pan.scrollTop/maxY:.5;
-      matching=factor==null;
-      if(matching){
-        ink.style.fontSize=base+'px';
-        const rect=ink.getBoundingClientRect();
-        scale=Math.min(1,(pan.clientWidth-36)/Math.max(1,rect.width),(pan.clientHeight-36)/Math.max(1,rect.height));
-      }else scale=factor;
-      scale=Math.min(4,Math.max(.01,scale));
-      ink.style.fontSize=base*scale+'px';
-      if(matching)for(let i=0;i<3;i++){
-        const {width,height}=ink.getBoundingClientRect();
-        const ratio=Math.min((pan.clientWidth-34)/width,(pan.clientHeight-34)/height);
-        if(ratio>=1||scale<=.01)break;
-        scale=Math.max(.01,scale*ratio);
-        ink.style.fontSize=base*scale+'px';
-      }
-      control('fit').setAttribute('aria-pressed',String(matching));
-      control('minus').disabled=scale<=.05;
-      control('plus').disabled=scale>=4;
-      pct.textContent=Math.round(scale*100)+'%';
-      pan.scrollLeft=matching?0:Math.round(x*(pan.scrollWidth-pan.clientWidth));
-      pan.scrollTop=matching?0:Math.round(y*(pan.scrollHeight-pan.clientHeight));
-    }
-    function zoom(more){change(more?(scale<.8?Math.min(1,Math.max(.25,scale*1.6)):scale*1.25):scale/1.25)}
-    function resize(){
-      cancelAnimationFrame(frame);
-      if(!done&&matching)frame=requestAnimationFrame(()=>change(null));
-    }
-    view.onkeydown=e=>{
-      e.stopPropagation();
-      if(e.ctrlKey||e.metaKey||e.altKey)return;
-      const key=e.key;
-      if(key==='Escape')close();
-      else if(key==='+'||key==='=')zoom(true);
-      else if(key==='-')zoom(false);
-      else if(key==='0')change(null);
-      else if(key==='1')change(1);
-      else if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(key)){
-        if(key==='ArrowUp'||key==='ArrowDown')pan.scrollTop+=key==='ArrowUp'?-60:60;
-        else pan.scrollLeft+=key==='ArrowLeft'?-60:60;
-      }else return;
-      e.preventDefault();
-    };
-    control('close').onclick=close;
-    control('fit').onclick=()=>change(null);
-    control('plus').onclick=()=>zoom(true);
-    control('minus').onclick=()=>zoom(false);
-    view.oncancel=e=>{e.preventDefault();close()};
-    view.onclose=close;
-    view.onclick=e=>{
-      if(e.target!==view)return;
-      const b=view.getBoundingClientRect();
-      if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)close();
-    };
-    // Native touch panning and selection. Mouse users can scroll sideways
-    // with Shift + wheel or drag the empty margins without selecting text.
-    let drag;
-    pan.onpointerdown=e=>{
-      if(e.pointerType!=='mouse'||e.button!==0||e.target!==pan)return;
-      drag=[e.clientX+pan.scrollLeft,e.clientY+pan.scrollTop];pan.setPointerCapture(e.pointerId);
-    };
-    pan.onpointermove=e=>{if(drag){pan.scrollLeft=drag[0]-e.clientX;pan.scrollTop=drag[1]-e.clientY}};
-    pan.onlostpointercapture=()=>{drag=null};
-    root.append(view);activeZoom=close;
-    view.showModal();change(null);pan.focus({preventScroll:true});
-    if(window.ResizeObserver){observer=new ResizeObserver(resize);observer.observe(pan)}
-    window.addEventListener('resize',resize);
-    document.fonts?.addEventListener?.('loadingdone',resize);
-  }
-
   let proofState;
   function showProof(host,item,view){
     if(!item.piece){
@@ -9877,7 +9694,6 @@ const DiaryTypeset=(()=>{
     }
     // Use the actual reader renderer, preferences, shared CSS and width fitter.
     result.content.innerHTML=DiaryTypeset.render(item,body,'',ui.esc);
-    const zoomTargets=connectZoom(result.content,body);
     result.nodes=Array.from(result.content.querySelectorAll('[data-at]')).sort((a,b)=>a.dataset.at-b.dataset.at);
     const peers=new Map();
     for(const node of result.nodes){
@@ -10002,7 +9818,6 @@ const DiaryTypeset=(()=>{
         small||=size<=10&&/\S/.test(node.textContent);
         over||=node.scrollWidth>node.clientWidth+1&&node.clientWidth>0;
       }
-      if(peersHere.some(n=>zoomTargets?.has(n)))info.push('원형 확대 가능');
       if(small)info.push('축소 주의 · 10px 이하');
       if(over)info.push('너비 초과 확인');
       el.textContent=info.join(' · ');
@@ -10852,7 +10667,6 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     fillFirst(s);
   }
   function closeReader(){
-    activeZoom?.();
     if(trial)return trial.finish(false);
     dock(false,false);
     shelf.leave();
@@ -12177,7 +11991,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.7.0',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.7.1',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -12734,50 +12548,12 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 .prose .heading{text-wrap:balance}
 .prose .heading+.line,.prose .heading+.passage{margin-block-start:.34em}
 .prose p{white-space:break-spaces}
-.prose .zoomOpen{
-  display:flex;align-items:center;justify-content:center;gap:5px;width:max-content;max-width:100%;
-  min-width:44px;height:32px;margin:.18em 0 .52em auto;padding:0 10px;
-  border-radius:16px;background:color-mix(in srgb,currentColor 6%,transparent);
-  color:color-mix(in srgb,currentColor 76%,#8375cd);font:600 12px/1.2 system-ui,sans-serif;
-  letter-spacing:0;user-select:none;cursor:zoom-in;touch-action:manipulation;
-}
-.prose .zoomOpen:before{content:"확대"}
-.prose .zoomOpen:after{content:"↗";font-size:14px}
-.prose .zoomOpen:focus-visible{outline:2px solid #8879cf;outline-offset:-2px}
-.prose .zoomOpen:hover{background:color-mix(in srgb,#9081d7 22%,transparent)}
-@media(pointer:coarse){.prose .zoomOpen{height:40px;padding-inline:14px;border-radius:20px}}
-dialog.sceneZoom{
-  position:fixed;inset:0;margin:auto;width:min(94vw,1120px);height:min(92vh,850px);height:min(92dvh,850px);
-  max-width:none;max-height:none;padding:0;border:0;border-radius:18px;background:var(--paper);color:var(--ink);
-  overflow:hidden;box-shadow:0 18px 70px #18142b44;font:14px/1.4 system-ui,sans-serif;overscroll-behavior:contain;
-}
-.sceneZoom[open]{display:flex;flex-direction:column}
-.sceneZoom::backdrop{background:#1813298c}
-.sceneZoom .zBar{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:none;padding:9px 12px;border-bottom:1px solid color-mix(in srgb,currentColor 13%,transparent)}
-.sceneZoom .zBar strong{margin-right:auto;font:600 15px/1.5 var(--label-font)}
-.sceneZoom .zBar button{font:600 19px/1.2 system-ui,sans-serif;background:transparent;color:inherit;min-width:42px;height:42px;padding:0 7px}
-.sceneZoom .zBar [data-z=fit]{font-size:14px}
-.sceneZoom .zBar button:is(:hover,[aria-pressed="true"]){background:color-mix(in srgb,#9382ee 20%,transparent);filter:none}
-.sceneZoom output{color:inherit;width:46px;font-variant-numeric:tabular-nums;text-align:center}
-.sceneZoom .zPan{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;padding:16px;cursor:grab;outline-offset:-3px}
-.sceneZoom .zPan:active{cursor:grabbing}
-.sceneZoom pre{flex:none;width:max-content;margin:auto;white-space:pre;word-break:normal;letter-spacing:0;tab-size:4;cursor:text;user-select:text;-webkit-user-select:text;font:1em/1.32 Consolas,"Courier New",monospace;font-variant-ligatures:none}
-.sceneZoom mark{color:#392300;background:#ffe38f}
-.sceneZoom pre span{display:inline-block;width:2ch;text-align:center}
-.sceneZoom .zPan:focus-visible{outline:2px solid color-mix(in srgb,#9081d7 48%,transparent)}
-.sceneZoom .zHint{padding:10px 8px;text-align:center;font-size:12px;color:color-mix(in srgb,currentColor 74%,#8375cd)}
-@media(max-width:465px){
-  dialog.sceneZoom{width:100vw;height:100vh;height:100dvh;border-radius:0;padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom)}
-  .sceneZoom .zBar{padding:6px 4px;gap:1px;justify-content:space-between}
-  .sceneZoom .zBar strong{display:none}
-}
-@media(max-height:320px){.sceneZoom .zHint{display:none}}
 `;
     css.textContent+=bodyCSS+'.settings .archiveCard{display:block;min-width:0;padding:1em 0;border-top:1px solid var(--line);overflow-wrap:anywhere;word-break:keep-all}.settings .archiveCard h3{margin:0 0 .45em}.settings .archiveCard p{line-height:1.65;margin:.55em 0 .8em}.settings .archiveCard .primary,.settings .archiveCard .option{min-height:44px;max-width:100%;white-space:normal}.settings .archiveCard .option{color:#503aa4;background:#f1effa;border:0;justify-content:center;padding:9px 14px;width:auto}.settings .archiveCard .option:after{display:none}.settings .archiveHint,.settings .archiveOld{font-size:.92em;opacity:.84}.settings .archiveNote:not(:empty){padding:.8em;border-radius:.6em;background:color-mix(in srgb,currentColor 8%,transparent);line-height:1.65;overflow-wrap:anywhere;margin-bottom:.8em}.settings .archiveOld summary{cursor:pointer;padding:12px 0}';
     const shared=document.createElement('style');shared.textContent=bodyCSS;root.append(shared);
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.7.0',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.7.1',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -13387,7 +13163,6 @@ dialog.sceneZoom{
     function bindPage(jump){
       const a=get('article'),r=current();if(!a||!r)return;
       a.dataset.uid=r.uid;
-      connectZoom(a.querySelector('.prose'),r.body,st.query);
       const section=get('section');
       let on=true,down=null,drag=false,last=0;
       function menus(show){ui.menus(section,show);on=!section.classList.contains('quiet')}
