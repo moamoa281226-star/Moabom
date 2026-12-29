@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.6.4
+// @version      0.7.0
 // @description  크랙 채팅방의 일기를 모아 읽고, 작성자와 날짜별로 확인합니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -12,6 +12,8 @@
 // @noframes
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_listValues
+// @grant        GM_deleteValue
 // ==/UserScript==
 
 // CrackShelf 0.18.4 분리본 CrackShelf-Collector.js의
@@ -260,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.6.4', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.7.0', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -946,6 +948,7 @@ const DiarySeams = (() => {
             if(catalog&&(!catalog.groups||catalog.format>INDEX_FORMAT||!Array.isArray(catalog.issues)))throw Error('schema');
             result={book,picks,position,catalog,edits};
             if(change){
+              Vault.current();
               const update=change(result);
               for(const [i,k] of ['book','picks','position','catalog','edits'].entries()){
                 if(update[k]!==undefined){
@@ -5852,7 +5855,7 @@ return {one,list,fromSection};
         });
       }
     }
-    return {prepare,assign,resolve,makeRule,norm,inScope,facts,directory};
+    return {uid,prepare,assign,resolve,makeRule,norm,inScope,facts,directory};
 
 
   })();
@@ -7839,10 +7842,544 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.6.4',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.7.0',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
+
+  // Versioned, offline archive. No cookie, API response or rendered HTML is read here.
+  const Archive=(()=>{
+    const format='moabom-library',version=1,limit=64*1024*1024;
+    const prefsKey='crackHistory.preferences.v1';
+    const allowed=/^crackHistory\.(?:preferences\.v1|titles\.v1\.[a-f\d]{24}|cast\.v1\.[a-z\d]+\.(?:info|main|sub|[a-f\d]{24}\.guide))$/i;
+    const roomId=x=>typeof x==='string'&&/^[a-f\d]{24}$/i.test(x);
+    const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+    const str=x=>typeof x==='string', strings=x=>Array.isArray(x)&&x.every(str);
+    const count=n=>Number.isSafeInteger(n)&&n>=0;
+    const message=x=>str(x)&&x.length>0&&x.length<=1024;
+    const json=JSON.stringify,same=(a,b)=>json(a)===json(b);
+    const copy=x=>JSON.parse(json(x));
+    const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+    const unique=a=>new Set(a).size===a.length;
+    const union=(a,b)=>[...new Set([...a,...b])];
+    const parts=e=>e.link?.parts?.length?e.link.parts:e.response?[e.response]:[];
+    function check(ok,why='invalid'){if(!ok)throw Error('archive-'+why)}
+    function safe(x,depth=0){
+      check(depth<=64,'size');
+      if(x&&typeof x==='object'){
+        if(Array.isArray(x)){check(x.length<=250000,'size');for(const item of x)safe(item,depth+1)}
+        else for(const k in x)if(own(x,k)){
+          check(!/^(?:__proto__|prototype|constructor|access[_-]?token|refresh[_-]?token|authorization|cookie|password|session(?:Id|Token)?|credentials|id[_-]?token|api[_-]?key)$/i.test(k));
+          safe(x[k],depth+1);
+        }
+      }else if(typeof x==='number')check(Number.isFinite(x));
+    }
+    function fields(o,keys){check(record(o)&&Object.keys(o).every(k=>keys.includes(k)))}
+    function settingsData(values){
+      check(record(values)&&own(values,prefsKey));
+      for(const [key,v] of Object.entries(values)){
+        check(allowed.test(key)&&record(v));
+        if(key===prefsKey){
+          fields(v,['schema','common','rooms','preferences','removed']);
+          check(v.schema===1&&strings(v.common)&&record(v.rooms)&&record(v.preferences||{}));
+          for(const [id,a] of Object.entries(v.rooms))check(roomId(id)&&strings(a));
+          const p=v.preferences||{};
+          fields(p,['welcomed','reading','readingFields','fontSize','shelves']);
+          if(p.readingFields!=null)check(strings(p.readingFields)&&p.readingFields.every(k=>own(p.reading,k)));
+          if(p.fontSize!=null)check(Number.isFinite(p.fontSize));
+          if(p.reading!=null){
+            fields(p.reading,['size','lh','gap','pad','font','paper']);
+            for(const val of Object.values(p.reading))check(Number.isInteger(val));
+          }
+          if(p.shelves!=null){
+            check(record(p.shelves));
+            for(const [id,s] of Object.entries(p.shelves)){
+              fields(s,['author','reading','folded']);
+              check(roomId(id)&&(s.author==null||str(s.author))&&['reading','folded'].every(k=>s[k]==null||typeof s[k]==='boolean'));
+            }
+          }
+          if(v.removed!=null){
+            check(record(v.removed));
+            for(const [k,a] of Object.entries(v.removed))check((k==='common'||roomId(k))&&strings(a));
+          }
+        }else if(key.startsWith('crackHistory.titles.')){
+          for(const [k,t] of Object.entries(v))check(k.startsWith('[')&&str(t));
+        }else check(strings(v.blocks)&&v.blocks.every(s=>s.trim()&&!/^(null|undefined)$/i.test(s.trim()))&&
+          Number.isFinite(v.time)&&['ok','failed','partial'].includes(v.state));
+      }
+    }
+    function checkMessage(m){
+      check(record(m)&&message(m.id)&&count(m.number)&&str(m.text)&&m.text.length<=8*1024*1024);
+      if(m.raw!=null)check(record(m.raw));
+    }
+    function checkEntry(e){
+      check(record(e)&&['active','excluded','deleted'].includes(e.state)&&Array.isArray(e.firstOptions||[])&&Array.isArray(e.inputs)&&
+        e.inputs.every(f=>record(f)&&str(f.text)));
+      checkMessage(e.request);
+      for(const m of [e.response,e.lastResponse,...(e.firstOptions||[])])if(m)checkMessage(m);
+      for(const link of [e.link,e.lastLink])if(link){
+        check(Array.isArray(link.parts)&&Array.isArray(link.edges));
+        for(const a of [link.parts,link.candidates||[],link.earlier||[]]){
+          check(Array.isArray(a));a.forEach(checkMessage);
+        }
+        check(unique(link.parts.map(x=>x.id)));
+      }
+      if(e.response&&e.link?.parts.length)check(e.link.parts[0].id===e.response.id&&e.link.parts[0].text===e.response.text);
+    }
+    function checkEdits(edits,valid){
+      const people=new Map();
+      check(record(edits)&&count(edits.version??0)&&Array.isArray(edits.writerPeople||[]));
+      for(const p of edits.writerPeople||[]){
+        check(/^p[1-9]\d*$/.test(p.id)&&str(p.name)&&!people.has(p.id));people.set(p.id,p.name);
+      }
+      const groups=edits.directory?.groups||[],rules=edits.authorRules||[];
+      check(Array.isArray(groups)&&Array.isArray(rules)&&Array.isArray(edits.writerPeople||[])&&
+        strings(edits.directory?.apart||[])&&strings(edits.retiredRules||[]));
+      if(edits.directory)fields(edits.directory,['groups','apart']);
+      for(const key of edits.directory?.apart||[]){
+        const pair=JSON.parse(key);
+        check(strings(pair)&&pair.length===2);
+      }
+      const names=new Set();
+      for(const g of groups){
+        check(/^g\d+$/.test(g.id)&&str(g.label)&&strings(g.names)&&g.names.includes(g.label));
+        for(const n of g.names){const key=BookList.norm(n);check(key&&!names.has(key));names.add(key)}
+      }
+      check(unique(groups.map(g=>g.id))&&unique(rules.map(r=>r.id)));
+      for(const r of rules){
+        check(count(r.id)&&['same','alias'].includes(r.type)&&str(r.from)&&str(r.to)&&
+          (r.type!=='same'||str(r.key))&&count(r.after)&&(r.until==null||count(r.until))&&
+          Array.isArray(r.ids)&&r.ids.every(valid)&&(!r.person||people.get(r.person)===r.to));
+      }
+      for(const [id,v] of Object.entries(edits)){
+        if(['version','writerPeople','directory','authorRules','retiredRules'].includes(id))continue;
+        check(valid(id));fields(v,['title','author','person','favorite','excluded','authorCleared']);
+        for(const k of ['title','author'])if(own(v,k))check(str(v[k]));
+        for(const k of ['favorite','excluded','authorCleared'])if(own(v,k))check(typeof v[k]==='boolean');
+        if(v.person)check(people.get(v.person)===v.author);
+      }
+    }
+    async function inspectRoom(room){
+      fields(room,['id','book','catalog','picks','position','edits']);
+      const {id,book:b,catalog:c,edits,picks,position}=room;
+      check(roomId(id)&&b?.schema===1&&b.id===id&&Array.isArray(b.entries)&&count(b.revision)&&count(b.count)&&
+        c?.format===INDEX_FORMAT&&count(c.serial)&&record(c.groups)&&Array.isArray(c.issues));
+      const valid=x=>str(x)&&/^d[1-9]\d*$/.test(x)&&Number(x.slice(1))<=c.serial;
+      checkEdits(edits,valid);
+      check(Array.isArray(picks)&&picks.every(p=>Array.isArray(p)&&p.length===2&&p.every(message))&&unique(picks.map(x=>x[0])));
+      if(position!=null)check(record(position)&&(!position.uid||valid(position.uid)||str(position.uid)&&position.uid.startsWith('['))&&
+        (position.fraction==null||Number.isFinite(position.fraction)&&position.fraction>=0&&position.fraction<=1)&&
+        (position.at==null||count(position.at))&&(position.anchor==null||str(position.anchor)));
+      if(b.commands!=null)check(str(b.commands)&&strings(JSON.parse(b.commands)));
+      if(b.trail!=null)check(Array.isArray(b.trail)&&b.trail.every(t=>Array.isArray(t)&&message(t[0])&&str(t[1])));
+      const ev=b.authorEvidence;
+      if(ev){
+        check(!ev.mixed,'account');
+        check(ev.version===1&&ev.room===id&&ev.end===b.count&&count(ev.start)&&ev.start>=1&&ev.start<=ev.end+1&&
+          (!ev.account||str(ev.account))&&Array.isArray(ev.rows));
+        for(const r of ev.rows){
+          check(message(r.id)&&count(r.number)&&['user','assistant'].includes(r.role));
+          for(const k of ['asks','observed','aliases','actors','spellings','persona','labels'])if(r[k]!=null)check(Array.isArray(r[k]));
+        }
+      }
+      const requests=new Map(),ids=new Set();
+      for(const e of b.entries){
+        checkEntry(e);
+        check(!requests.has(e.request.id));requests.set(e.request.id,e);
+        if(e.response&&e.state!=='deleted'&&!e.link?.provisional&&!c.groups[responseKey(e)]){
+          const commands=b.commands?JSON.parse(b.commands):[];
+          check(strings(commands));
+          const key=e.inputs.map(f=>detect(f.text,commands,f.shortcut)).find(Boolean)?.key||'요청';
+          const item=readingUnits(e,key);
+          check(!DiarySplit.inspect(item[0],DiaryV5Bridge.observe(item[0])).entries.length,'range');
+        }
+      }
+      for(const issue of c.issues)check(['merge','uncertain'].includes(issue.kind)&&Array.isArray(issue.ids)&&issue.ids.every(valid)&&
+        Array.isArray(issue.targets)&&issue.targets.every(valid)&&(issue.kind!=='merge'||strings(issue.fields)));
+      let tick=Date.now();
+      for(const [k,g] of Object.entries(c.groups)){
+        if(Date.now()-tick>35){await new Promise(resolve=>setTimeout(resolve,0));tick=Date.now()}
+        const pair=JSON.parse(k);
+        check(Array.isArray(pair)&&pair.length===2&&pair.every(message)&&json(pair)===k&&g.format===INDEX_FORMAT&&
+          str(g.sign)&&str(g.command)&&Array.isArray(g.rows)&&g.rows.length);
+        const e=requests.get(pair[0]),live=e?.response?.id===pair[1]&&e.state!=='deleted'&&!e.link?.provisional;
+        let text;
+        if(live){
+          check(g.sign===descriptor(e,g.command),'range');
+          const projection=DiarySeams.project(e.link);
+          text=preparedSource({source:e,projection,body:projection?.text??e.response.text});
+        }
+        const spans=new Set();
+        for(const r of g.rows){
+          check(valid(r.uid)&&!ids.has(r.uid)&&str(r.hash)&&str(r.legacy)&&record(r.meta?.date)&&str(r.meta?.preview?.text)&&
+            (r.parents||[]).every(valid)&&strings(r.previous||[]));
+          ids.add(r.uid);
+          const p=r.piece;
+          check(p.requestId===pair[0]&&p.responseId===pair[1]&&Array.isArray(p.spans)&&p.spans.length&&Array.isArray(p.sources)&&p.sources.length&&
+            count(p.order)&&Array.isArray(p.labels||[])&&Array.isArray(p.why||[]),'range');
+          if(position?.uid===r.uid)check((position.id==null||position.id===p.requestId)&&
+            (position.sourceId==null||position.sourceId===p.responseId),'range');
+          let end=0;
+          for(const a of p.spans){
+            check(count(a.start)&&count(a.end)&&a.start>=end&&a.start<a.end&&(!live||a.end<=text.length),'range');
+            end=a.end;
+          }
+          const key=json(p.spans.map(a=>[a.start,a.end]));
+          check(!spans.has(key),'range');spans.add(key);
+          const source=live?parts(e):null;
+          for(const a of p.sources)check(count(a.index)&&count(a.start)&&count(a.end)&&a.start<=a.end&&
+            (!live||source[a.index]?.id===a.messageId&&a.end<=source[a.index].text.length),'range');
+          if(live)check(fingerprint(p.spans.map(a=>text.slice(a.start,a.end)).join('\n'))===r.hash&&
+            r.legacy===BookList.uid(p,source)&&r.meta.id===r.legacy,'range');
+        }
+      }
+    }
+    function summary(data){
+      const p=data.settings[prefsKey];
+      const s={rooms:data.rooms.length,requests:0,responses:0,diaries:0,hidden:0,common:p.common.length,
+        local:Object.values(p.rooms).reduce((n,v)=>n+v.length,0)};
+      for(const {book:b,catalog:c,edits} of data.rooms)for(const e of b.entries){
+        s.requests++;
+        if(e.state==='deleted'||!e.response||e.link?.provisional)continue;
+        s.responses++;
+        for(const r of c.groups[responseKey(e)]?.rows||[]){s.diaries++;if(edits[r.uid]?.excluded)s.hidden++}
+      }
+      return s;
+    }
+    async function validate(data){
+      safe(data);fields(data,['rooms','settings']);
+      check(Array.isArray(data.rooms)&&unique(data.rooms.map(r=>r.id)));
+      settingsData(data.settings);
+      for(const room of data.rooms)await inspectRoom(room);
+      const owners=new Set(data.rooms.map(r=>r.book.authorEvidence?.account).filter(Boolean));
+      check(owners.size<=1,'account');
+      return [...owners][0];
+    }
+    async function digest(text){
+      const bytes=new TextEncoder().encode(text);
+      check(bytes.length<=limit,'size');
+      const hash=await crypto.subtle.digest('SHA-256',bytes);
+      return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+    }
+    async function encode(data){
+      await validate(data);
+      const body={format,formatVersion:version,appVersion:'0.7.0',minReader:'0.7.0',createdAt:new Date().toISOString(),
+        scope:'all',summary:summary(data),data};
+      const checksum=await digest(json(body));
+      const text=json({...body,checksum});
+      check(new TextEncoder().encode(text).length<=limit,'size');
+      return text;
+    }
+    async function decode(text){
+      check(str(text)&&text.length<=limit,'size');
+      const file=JSON.parse(text);
+      check(file?.format===format,'format');
+      const {checksum,...body}=file;
+      check(file.formatVersion===version&&file.minReader==='0.7.0'&&str(file.appVersion)&&/^\d+\.\d+\.\d+$/.test(file.appVersion),'version');
+      check(file.scope==='all'&&str(file.createdAt)&&Number.isFinite(Date.parse(file.createdAt)));
+      check(str(checksum)&&checksum===await digest(json(body)),'checksum');
+      const owner=await validate(file.data);
+      check(same(file.summary,summary(file.data)),'checksum');
+      return {body,owner};
+    }
+
+
+    function mergeSettings(target,from,stats,newRooms){
+      const a=target[prefsKey],b=from[prefsKey],p=a.preferences||={},q=b.preferences||{};
+      const add=(scope,x,y)=>{
+        const skip=new Set(a.removed?.[scope]||[]);
+        stats.conflicts+=y.filter(n=>skip.has(n)).length;
+        const out=union(x,y.filter(n=>!skip.has(n)));
+        stats.shortcuts+=out.length-x.length;
+        return out;
+      };
+      a.common=add('common',a.common,b.common);
+      for(const [id,keys] of Object.entries(b.rooms))a.rooms[id]=add(id,a.rooms[id]||[],keys);
+      for(const [scope,list] of Object.entries(b.removed||{})){
+        const present=new Set(scope==='common'?a.common:a.rooms[scope]||[]);
+        stats.conflicts+=list.filter(n=>present.has(n)).length;
+        a.removed??={};
+        a.removed[scope]=union(a.removed[scope]||[],list.filter(n=>!present.has(n)));
+      }
+      const explicit=new Set(p.readingFields||Object.keys(p.reading||{}));
+      if(p.fontSize!=null)explicit.add('size');
+      for(const [k,v] of Object.entries(q)){
+        if(k==='readingFields')continue;
+        if(k==='shelves'){
+          p.shelves??={};
+          for(const [id,s] of Object.entries(v)){
+            const dest=p.shelves[id]??={};
+            for(const [key,val] of Object.entries(s)){
+              if(newRooms.has(id)||!own(dest,key))dest[key]=val;
+              else if(dest[key]!==val)stats.conflicts++;
+            }
+          }
+        }else if(k==='reading'){
+          const local=p.reading??={};
+          if(p.fontSize!=null&&!own(local,'size'))local.size=p.fontSize;
+          for(const [key,val] of Object.entries(v)){
+            if(!own(local,key)||!explicit.has(key))local[key]=val;
+            else if(local[key]!==val&&(!q.readingFields||q.readingFields.includes(key)))stats.conflicts++;
+          }
+          if(p.readingFields||q.readingFields)p.readingFields=union([...explicit],q.readingFields||Object.keys(v)).filter(key=>own(local,key));
+        }else if(k==='fontSize'&&!q.reading&&p.reading){
+          if(!explicit.has('size')){
+            p.reading.size=v;
+            if(p.readingFields)p.readingFields=union(p.readingFields,['size']);
+          }else if((p.reading.size??p.fontSize)!==v)stats.conflicts++;
+        }else if(!own(p,k))p[k]=v;
+      }
+      a.preferences=p;
+      for(const [key,value] of Object.entries(from)){
+        if(key===prefsKey)continue;
+        const local=target[key];
+        if(!local)target[key]=value;
+        else if(key.startsWith('crackHistory.titles.')){
+          for(const [id,title] of Object.entries(value)){
+            if(!own(local,id))local[id]=title;
+            else if(local[id]!==title)stats.conflicts++;
+          }
+        }else if(!local.blocks.length&&local.state!=='ok'&&value.blocks.length)target[key]=value;
+      }
+    }
+    const ruleKey=r=>json([r.type,r.type==='alias'?BookList.norm(r.from):r.key]);
+    function mergeEdits(a,b,map,stats,priorSerial){
+      const dest=a.edits,src=b.edits,norm=BookList.norm;
+      let serial=dest.version||0;
+      const localRules=(dest.authorRules||[]).slice(),after=a.catalog.serial;
+      // Restored rows are historical records, even though they get fresh IDs.
+      // Keep existing interval members and resume each live rule after the import.
+      if(after>priorSerial&&localRules.some(r=>r.until==null)){
+        const prior=Object.values(a.catalog.groups).flatMap(g=>g.rows.map(row=>row.uid))
+          .filter(id=>Number(id.slice(1))<=priorSerial);
+        for(const r of localRules)if(r.until==null){
+          r.ids=union(r.ids,prior.filter(id=>Number(id.slice(1))>r.after));
+          r.after=after;
+        }
+      }
+      const personal=new Set([...map.values()].filter(id=>dest[id]?.author||dest[id]?.authorCleared));
+      const blocked=new Set(dest.retiredRules||[]);
+      const localDirectory=BookList.directory(dest),apartHere=new Set(dest.directory?.apart||[]);
+      const pair=(x,y)=>json([norm(x),norm(y)].sort());
+      const persons=new Map(),writers=new Map((src.writerPeople||[]).map(p=>[p.id,p]));
+      function person(id){
+        if(!id||persons.has(id))return persons.get(id);
+        const p=writers.get(id);
+        const list=dest.writerPeople??=[];
+        let local=list.find(q=>q.name===p.name);
+        if(!local){
+          let i=list.length+1;while(list.some(q=>q.id==='p'+i))i++;
+          local={name:p.name,id:'p'+i};list.push(local);
+        }
+        persons.set(p.id,local.id);
+        return local.id;
+      }
+      // Keep standalone directory suggestions. A rejected override or rule
+      // alone must not add its target back to the local people list.
+      const referenced=new Set([...(src.authorRules||[]),...Object.values(src)].map(v=>v?.person));
+      for(const id of writers.keys())if(!referenced.has(id))person(id);
+      for(const [foreign,id] of map){
+        const value=src[foreign];if(!value)continue;
+        const target=dest[id]??={};
+        for(const k of ['title','favorite','excluded','author']){
+          const clear=k==='author'&&value.authorCleared&&!value.author;
+          if(!own(value,k)&&!clear)continue;
+          if(own(target,k)||k==='author'&&target.authorCleared){
+            if(target[k]!==value[k]||k==='author'&&!!target.authorCleared!==!!clear)stats.conflicts++;
+            continue;
+          }
+          if(clear)target.authorCleared=true;
+          else target[k]=value[k];
+          if(k==='author'&&value.person)target.person=person(value.person);
+          stats.fields++;
+        }
+      }
+      if(src.directory){
+        const dir=dest.directory??={groups:[],apart:[]};
+        const protectedNames=BookList.directory(dest);
+        const apart=new Set(dir.apart);
+        for(const g of src.directory.groups){
+          const names=new Set(g.names.map(norm));
+          const overlap=g.names.map(n=>protectedNames.get(norm(n))).filter(Boolean);
+          if(overlap.length){
+            const hit=overlap[0];
+            if(!same([hit.label,hit.names,!!hit.deleted],[g.label,g.names,!!g.deleted]))stats.peopleHeld++;
+            continue;
+          }
+          if([...apart].some(k=>JSON.parse(k).every(n=>names.has(n)))||
+            [...names].some(n=>n!==norm(g.label)&&blocked.has(json(['alias',n])))||
+            localRules.some(r=>norm(g.label)!==norm(r.to)&&
+              (names.has(norm(r.to))||r.type==='same'&&names.has(norm(r.from))))){
+            stats.peopleHeld++;continue;
+          }
+          const local={...g,id:'g'+(++serial)};
+          dir.groups.push(local);stats.people++;
+          for(const name of names)protectedNames.set(name,local);
+        }
+        for(const key of src.directory.apart){
+          const [l,r]=JSON.parse(key),x=protectedNames.get(l);
+          if(x&&x===protectedNames.get(r)){stats.peopleHeld++;continue}
+          apart.add(key);
+        }
+        dir.apart=[...apart];
+      }
+      for(const r of src.authorRules||[]){
+        const key=ruleKey(r),peers=localRules.filter(v=>ruleKey(v)===key);
+        const matching=peers.filter(v=>v.to===r.to),match=matching.find(v=>v.until==null)||matching[0];
+        const group=localDirectory.get(norm(r.from));
+        const separated=apartHere.has(pair(r.from,r.to));
+        const chained=r.type==='alias'&&localRules.some(x=>x.type==='alias'&&
+          (norm(x.to)===norm(r.from)||norm(x.from)===norm(r.to)));
+        if(blocked.has(key)||peers.length&&!match||chained||separated||
+          !match&&group&&norm(group.label)!==norm(r.to)&&!group.names.some(n=>norm(n)===norm(r.to))){
+          stats.peopleHeld++;continue;
+        }
+        // Only transfer mapped members, never another device's serial bounds.
+        // A local rule owns its future policy even when it has been frozen.
+        const other=localRules.filter(v=>v.type!==r.type&&norm(v.from)===norm(r.from));
+        const selected=new Set(r.ids),ids=[];
+        const covered=new Set(matching.flatMap(v=>v.ids));
+        const ranges=matching.filter(v=>v.until==null||v.until>v.after);
+        const alternatives=peers.filter(v=>v.to!==r.to);
+        let held=r.ids.some(id=>!map.has(id));
+        for(const [foreign,id] of map){
+          const n=Number(foreign.slice(1));
+          if(!selected.has(foreign)&&!(n>r.after&&(r.until==null||n<=r.until)))continue;
+          const localNumber=Number(id.slice(1));
+          if(covered.has(id)||ranges.some(v=>localNumber>v.after&&(v.until==null||localNumber<=v.until)))continue;
+          const stopped=match&&match.until!=null&&localNumber<=priorSerial&&localNumber>match.until&&!selected.has(foreign);
+          if(stopped||personal.has(id)||alternatives.some(v=>BookList.inScope(v,id))||other.some(v=>BookList.inScope(v,id))){
+            held=true;continue;
+          }
+          ids.push(id);
+        }
+        stats.ruleTargets+=ids.length;
+        if(match){
+          if(ids.length)match.ids=union(match.ids,ids);
+          if((match.until==null)!==(r.until==null))held=true;
+        }else{
+          const future=r.until==null&&!other.some(v=>v.until==null);
+          if(r.until==null&&!future)held=true;
+          if(ids.length||future&&!held){
+            (dest.authorRules??=[]).push({...r,id:++serial,person:person(r.person),ids,after,until:future?null:after});
+          }
+        }
+        if(held)stats.peopleHeld++;
+      }
+      if(src.retiredRules)dest.retiredRules=union(dest.retiredRules||[],src.retiredRules.filter(k=>{
+        if(localRules.some(r=>ruleKey(r)===k)){stats.peopleHeld++;return false}
+        return true;
+      }));
+      if(serial!==dest.version&&serial)dest.version=serial;
+    }
+    function mergeRoom(a,b,stats){
+      const before=json(a),entries=new Map(a.book.entries.map(e=>[e.request.id,e]));
+      const owner=new Map(),map=new Map(),picks=new Map(a.picks),accepted=new Set(),fresh=[];
+      const c=a.catalog,d=b.catalog,priorSerial=c.serial,partial=new Set();
+      for(const e of a.book.entries)for(const p of parts(e))owner.set(p.id,e.request.id);
+      const shape=e=>[e.request.text,e.response?.id,e.response?.text,parts(e).map(p=>[p.id,p.text])];
+      const handle=r=>json([r.hash,r.piece.spans.map(p=>[p.start,p.end]),r.piece.sources.map(p=>[p.messageId,p.start,p.end])]);
+      const allocate=()=> 'd'+(++c.serial);
+      const link=id=>{if(!map.has(id))map.set(id,allocate());return map.get(id)};
+      for(const e of b.book.entries){
+        const id=e.request.id,prev=entries.get(id),key=responseKey(e);
+        const group=d.groups[key],rows=group?.rows||[],visible=e.response&&e.state!=='deleted'&&!e.link?.provisional;
+        if(prev){
+          if(!same(shape(prev),shape(e))||prev.state==='deleted'&&e.state!=='deleted'||!!prev.link?.provisional!==!!e.link?.provisional){
+            stats.held++;if(visible)stats.heldDiaries+=rows.length;continue;
+          }
+          const matches=new Map((c.groups[key]?.rows||[]).map(r=>[handle(r),r.uid]));
+          let held=false;
+          for(const r of rows){
+            const local=matches.get(handle(r));
+            if(local){map.set(r.uid,local);if(visible)stats.duplicates++}
+            else{held=true;if(visible)stats.heldDiaries++}
+          }
+          if(held){stats.held++;partial.add(id)}
+          accepted.add(id);
+          continue;
+        }
+        if(c.groups[key]||parts(e).some(p=>owner.has(p.id))){
+          stats.held++;if(visible)stats.heldDiaries+=rows.length;continue;
+        }
+        accepted.add(id);fresh.push(e);a.book.entries.push(e);
+        for(const p of parts(e))owner.set(p.id,id);
+        if(group){
+          const next=copy(group);
+          for(const row of next.rows){
+            row.uid=link(row.uid);
+            if(row.parents)row.parents=row.parents.map(link);
+          }
+          c.groups[key]=next;
+          if(visible)stats.added+=rows.length;
+        }
+      }
+      for(const issue of d.issues)if(issue.targets.some(id=>map.has(id))&&issue.targets.every(id=>map.has(id))){
+        const targets=issue.targets.map(id=>map.get(id));
+        if(!c.issues.some(i=>i.kind===issue.kind&&same(i.targets,targets)))c.issues.push({...issue,ids:issue.ids.map(link),targets});
+      }
+      for(const [q,r] of b.picks){
+        if(!accepted.has(q)){stats.linksHeld++;continue}
+        if(!picks.has(q)){
+          if(entries.has(q)&&entries.get(q).response?.id!==r){stats.linksHeld++;continue}
+          picks.set(q,r);
+        }
+        else if(picks.get(q)!==r)stats.conflicts++;
+      }
+      a.picks=[...picks];
+      if(b.position){
+        const pos={...b.position,uid:map.get(b.position.uid)};
+        if(!accepted.has(pos.id)||!pos.uid&&(b.position.uid||partial.has(pos.id)))stats.linksHeld++;
+        else if(!a.position)a.position=pos;
+        else if(!same(a.position,pos))stats.conflicts++;
+      }
+      mergeEdits(a,b,map,stats,priorSerial);
+      if(fresh.length){
+        // A union of two histories has no verified pagination boundary.
+        const book=a.book,source=b.book;
+        book.trail=[];book.rounds=5;
+        book.count=Math.max(book.count,source.count);Object.assign(book,savedCounts(book.entries));
+        if(source.authorEvidence){
+          const ev=book.authorEvidence,other=source.authorEvidence;
+          if(!ev)book.authorEvidence=copy(other);
+          else if(ev.account===other.account&&ev.branch===other.branch&&book.commands===source.commands){
+            const known=new Set(ev.rows.map(r=>r.id));
+            for(const r of other.rows)if(!known.has(r.id))ev.rows.push(r);
+          }
+        }
+        if(book.authorEvidence)book.authorEvidence.end=book.count;
+      }
+      if(json(a)!==before){
+        a.book.revision++;
+        a.edits.version=(a.edits.version||0)+1;
+        return true;
+      }
+      return false;
+    }
+    async function plan(local,incoming,checked){
+      const left=await validate(local),right=checked?.body.data===incoming?checked.owner:await validate(incoming);
+      check(!left||!right||left===right,'account');
+      const stats={newRooms:0,added:0,duplicates:0,held:0,heldDiaries:0,linksHeld:0,conflicts:0,fields:0,people:0,peopleHeld:0,ruleTargets:0,shortcuts:0};
+      const index=new Map(local.rooms.map(r=>[r.id,r])),updates=[];
+      const settings=copy(local.settings);
+      mergeSettings(settings,incoming.settings,stats,new Set(incoming.rooms.filter(r=>!index.has(r.id)).map(r=>r.id)));
+      for(const foreign of incoming.rooms){
+        const current=index.get(foreign.id);
+        if(!current){
+          stats.newRooms++;
+          stats.added+=summary({rooms:[foreign],settings}).diaries;
+          updates.push(foreign);
+        }else{
+          const next=copy(current);
+          if(mergeRoom(next,foreign,stats))updates.push(next);
+        }
+      }
+      await validate({settings,rooms:updates.filter(r=>index.has(r.id))});
+      return {settings,updates,stats,verified:!!(left&&right)&&[...local.rooms,...incoming.rooms].every(r=>r.book.authorEvidence?.account)};
+    }
+    return {allowed,encode,decode,plan,validate,summary,ruleKey,limit,check,roomId,copy};
+  })();
+
 
   const host = document.createElement('div');
   host.style.cssText = 'all:initial;position:fixed;right:10px;top:14%;z-index:2147483646';
@@ -8133,6 +8670,7 @@ const DiaryTypeset=(()=>{
         <label>이 방 전용<textarea id="local" rows="2" placeholder="/다이어리"></textarea></label>
         <button id="save">저장 후 재분석</button> <span id="saved"></span>
       </details>
+      <input type="file" id="archiveFile" hidden accept=".json,application/json" aria-label="모아봄 백업 파일">
       <button id="transferOpen" title="직접 저장한 모아봄 이전 파일만 선택하세요">이전 설정 가져오기</button><input hidden id="transferFile" type="file" accept=".json,application/json" aria-label="모아봄 이전 파일"><div role="status" id="transferNote"></div>
       <b id="totals"></b>
       <header><button id="library">저장 일기</button><button id="all">전체 대화</button><button id="pairs">일기 요청</button><button id="missing">미연결</button><button id="hints">미감지 후보</button></header>
@@ -8341,6 +8879,171 @@ const DiaryTypeset=(()=>{
   const storageKey='crackHistory.commands.v1';
   const gmKey='crackHistory.preferences.v1';
   let session;
+  // IDB serializes all writers. A durable GM undo record precedes the first
+  // GM change. The commit token is written in the same transaction as the rooms.
+  const Vault=(()=>{
+    const stores={rooms:'book',choices:'picks',analysis:'catalog',edits:'edits',reading:'position'};
+    const names=[...Object.keys(stores),'authors'];
+    const journal='crackHistory.restore.pending.v1',epoch='crackHistory.restore.epoch.v1',marker='@moabom.restore.v1';
+    const {check}=Archive;
+    let generation,disabled=false;
+    const get=k=>GM_getValue(k,null);
+    const put=(k,v)=>{
+      if(v==null)GM_deleteValue(k);else GM_setValue(k,v);
+      check(get(k)===v,'write');
+    };
+    function current(){
+      if(trial)return;
+      if(disabled||get(journal)!=null||generation!==get(epoch))throw Error('stale');
+    }
+    function save(k,v){current();GM_setValue(k,v)}
+    function readSettings(){
+      current();
+      check(typeof GM_listValues==='function'&&typeof GM_deleteValue==='function','permission');
+      const keys=GM_listValues();
+      check(Array.isArray(keys)&&keys.includes(gmKey)&&new Set(keys).size===keys.length,'storage');
+      const settings={};
+      for(const k of keys.sort()){
+        if(!k.startsWith('crackHistory.')||k===epoch||k===journal)continue;
+        check(Archive.allowed.test(k),'storage');
+        const raw=get(k);
+        check(typeof raw==='string','storage');
+        settings[k]=JSON.parse(raw);
+      }
+      return settings;
+    }
+    async function transaction(mode,work){
+      const db=await openLibrary();
+      try{
+        return await new Promise((resolve,reject)=>{
+          const tx=db.transaction(names,mode),ops=[];
+          let result,failure;
+          tx.oncomplete=()=>resolve(result);
+          tx.onabort=()=>reject(failure||tx.error||Error('archive-write'));
+          const store=k=>tx.objectStore(k);
+          if(mode==='readwrite'&&work===undo){
+            const req=store('authors').get(marker);
+            req.onsuccess=()=>finish(()=>undo(req.result));return;
+          }
+          for(const k of names)ops.push([k,store(k).getAllKeys(),store(k).getAll()]);
+          function finish(f){
+            try{result=f()}catch(e){failure=e;tx.abort()}
+          }
+          ops.at(-1)[2].onsuccess=()=>finish(()=>{
+            const map=new Map();
+            for(const [name,keys,values] of ops){
+              keys.result.forEach((id,i)=>{
+                if(name==='authors'){check(id===marker&&typeof values.result[i]==='string','storage');return}
+                check(Archive.roomId(id),'storage');
+                if(!map.has(id))map.set(id,{id,picks:[],edits:{}});
+                map.get(id)[stores[name]]=values.result[i];
+              });
+            }
+            const rooms=[...map.values()];
+            check(rooms.every(r=>r.book),'storage');
+            const settings=readSettings();
+            return work({rooms,settings},store);
+          });
+        });
+      }finally{db.close()}
+    }
+    function undo(committed){
+      const raw=get(journal);if(raw==null)return;
+      const {token,changes}=JSON.parse(raw);
+      check(typeof token==='string'&&Array.isArray(changes),'recover');
+      // Refuse to overwrite a third value from a different installation.
+      for(const [key,old,next] of changes){
+        check((Archive.allowed.test(key)||key===epoch)&&typeof next==='string'&&(old==null||typeof old==='string'),'recover');
+        const now=get(key);check(now===old||now===next,'recover');
+      }
+      for(const [key,old,next] of changes){
+        const value=committed===token?next:old;
+        if(get(key)!==value)put(key,value);
+      }
+      put(journal,null);
+    }
+    async function recover(){
+      try{
+        await transaction('readwrite',undo);
+        generation=get(epoch);disabled=false;
+      }catch{disabled=true;throw Error('archive-recover')}
+    }
+    function boot(ready){
+      if(trial)return ready();
+      try{
+        generation=get(epoch);
+        if(get(journal)==null)return ready();
+        recover().then(ready,()=>{disabled=true;ready()});
+      }catch{disabled=true;ready()}
+    }
+    function available(s){
+      check(!trial,'trial');
+      check(!disabled,'recover');
+      current();
+      check(s&&s===session&&s.id===room()&&!s.testing&&!s.loading&&!s.writing&&!s.savingBook&&!run?.busy&&!s.stale,'busy');
+      check(s.settingsOK&&s.loaded,'storage');
+    }
+    async function snapshot(s){
+      available(s);
+      const raw=await transaction('readonly',data=>JSON.stringify(data));
+      check(raw.length<=Archive.limit,'size');
+      const data=JSON.parse(raw);
+      // A pre-index library can be projected for export without updating IDB.
+      for(const r of data.rooms)if(!r.catalog){
+        const p=data.settings[gmKey],list=commands([...p.common,...(p.rooms[r.id]||[])].join('\n')).sort((a,b)=>b.length-a.length);
+        const indexed=await indexBook({id:r.id,book:r.book,edits:r.edits},r.book,list,r.position);
+        r.catalog=indexed.catalog;r.edits=indexed.edits;r.position=indexed.position;
+      }
+      available(s);
+      return {raw,data};
+    }
+    async function prepare(s,file){
+      available(s);
+      check(file&&Number.isFinite(file.size)&&file.size<=Archive.limit,'size');
+      const checked=await Archive.decode(await file.text()),{body}=checked;
+      const {raw,data}=await snapshot(s);
+      const plan=await Archive.plan(data,body.data,checked);
+      const changes=Object.entries(plan.settings).filter(([k,v])=>JSON.stringify(data.settings[k])!==JSON.stringify(v));
+      return {s,raw,updates:plan.updates,changes,stats:plan.stats,verified:plan.verified,summary:body.summary,date:body.createdAt};
+    }
+    async function apply(plan,stillHere){
+      const {s,raw,updates,changes}=plan;
+      available(s);
+      const token=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+      let started=false;
+      try{
+        await transaction('readwrite',(data,store)=>{
+          available(s);
+          check(stillHere()&&JSON.stringify(data)===raw,'changed');
+          if(!updates.length&&!changes.length)return;
+          const writes=changes.map(([k,v])=>[k,get(k),JSON.stringify(v)]);
+          writes.push([epoch,generation,token]);
+          started=true;
+          put(journal,JSON.stringify({token,changes:writes}));
+          for(const [k,old,next] of writes){
+            check(get(k)===old,'changed');
+            put(k,next);
+          }
+          for(const r of updates)for(const [k,field] of Object.entries(stores)){
+            if(r[field]!==undefined)store(k).put(r[field],r.id);
+          }
+          for(const [key,,next] of writes)check(get(key)===next,'changed');
+          store('authors').put(token,marker);
+        });
+      }catch(err){
+        if(started)await recover();
+        throw err;
+      }
+      if(started){
+        // Read the token under the very same store lock before clearing the undo log.
+        await recover();
+      }
+      return started;
+    }
+    return {save,current,boot,apply,prepare,snapshot,available,get blocked(){return disabled}};
+  })();
+
+
   // Legacy settings are copied only on explicit import. The diary DB is never opened here.
   function migrationPlan(data){
     const allowed=/^crackHistory\.(?:preferences\.v1|titles\.v1\.[a-f\d]{24}|cast\.v1\.[a-z\d]+\.(?:info|main|sub|[a-f\d]{24}\.guide))$/i;
@@ -8394,7 +9097,7 @@ const DiaryTypeset=(()=>{
       if(!confirm('이전 설정 '+plan.size+'묶음을 추가할까요? 현재 제목과 설정을 우선합니다. 완료 후 새로고침하세요.'))return;
       for(const [k,{prior,value}] of plan){
         if(GM_getValue(k,null)!==prior)throw Error();
-        GM_setValue(k,value);
+        Vault.save(k,value);
         if(GM_getValue(k,null)!==value)throw Error();
         saved++;
       }
@@ -8417,15 +9120,23 @@ const DiaryTypeset=(()=>{
           else if(/^[a-f\d]{24}$/i.test(key)) migrated.rooms[key]=list;
         }
         raw=JSON.stringify(migrated);
-        GM_setValue(gmKey,raw);
+        Vault.save(gmKey,raw);
       }
       const config=JSON.parse(raw);
       if(config.schema!==1 || !Array.isArray(config.common) || !config.rooms) throw Error();
       if(save) {
+        const prior=[config.common,config.rooms[active]||[]];
         config.common=commands(btn('common').value);
         config.rooms[active]=commands(btn('local').value);
+        // An explicit shortcut removal must survive a later import of an older file.
+        for(const [i,k] of ['common',active].entries()){
+          const next=i?config.rooms[k]:config.common;
+          const removed=[...new Set([...(config.removed?.[k]||[]),...prior[i]])].filter(x=>!next.includes(x));
+          if(removed.length)(config.removed??={})[k]=removed;
+          else if(config.removed)delete config.removed[k];
+        }
         const encoded=JSON.stringify(config);
-        GM_setValue(gmKey,encoded);
+        Vault.save(gmKey,encoded);
         if(GM_getValue(gmKey,'')!==encoded) throw Error();
       }
       btn('common').value=config.common.join('\n');
@@ -8502,7 +9213,7 @@ const DiaryTypeset=(()=>{
       const config=JSON.parse(GM_getValue(gmKey,''));
       if(config.schema!==1) throw Error();
       config.preferences={...config.preferences,fontSize:value?n:null};
-      GM_setValue(gmKey,JSON.stringify(config));
+      Vault.save(gmKey,JSON.stringify(config));
     } catch {session.readError='글자 크기를 저장하지 못했습니다.';readerStatus();}
   }
   function popover(open){
@@ -8529,19 +9240,23 @@ const DiaryTypeset=(()=>{
   }
   function remember(s){
     clearTimeout(s.timer);
-    if(s.testing||!s.dirty || !s.position || !s.loaded || (s.resume?.uid&&!s.readyList)) return;
+    if(s.restored||s.testing||!s.dirty || !s.position || !s.loaded || (s.resume?.uid&&!s.readyList)) return;
     s.dirty=false;
     const position={...(s.resume||s.position)};
     const revision=s.book?.revision;
     if(trial){trial.store.position=position;return}
-    openLibrary().then(db=>{
+    s.positionSave=openLibrary().then(db=>new Promise((resolve,reject)=>{
       try{
         const tx=db.transaction(['rooms','reading'],'readwrite');
-        tx.onabort=()=>positionFailure(s);
+        tx.oncomplete=()=>{s.positionFailed=false;resolve()};
+        tx.onabort=()=>reject(tx.error);
         const req=tx.objectStore('rooms').get(s.id);
-        req.onsuccess=()=>{if(req.result?.revision===revision)tx.objectStore('reading').put(position,s.id)};
+        req.onsuccess=()=>{
+          try{Vault.current();if(!s.restored&&req.result?.revision===revision)tx.objectStore('reading').put(position,s.id)}
+          catch{tx.abort()}
+        };
       } finally {db.close();}
-    }).catch(()=>positionFailure(s));
+    })).catch(()=>{s.positionFailed=true;positionFailure(s)});
   }
   function positionFailure(s){
     if(s!==session) return;
@@ -10239,6 +10954,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
     s.firstTimer=setTimeout(()=>{
       s.firstTimer=null;
       if(s!==session||!reader.open||room()!==s.id)return;
+      if(shelf.archiving())return;
       if(!s.castStarted){
         s.castStarted=true;
         try{closeCast.background()}catch{}
@@ -11035,7 +11751,7 @@ function extractCast(sources) {
     job.data[k]=v;
     try{
       const raw=JSON.stringify(v);
-      GM_setValue(key(job,k),raw);
+      Vault.save(key(job,k),raw);
       if(GM_getValue(key(job,k),'')!==raw)storageWarning=true;
     }catch{storageWarning=true}
   }
@@ -11461,7 +12177,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.6.4',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.7.0',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -12057,11 +12773,11 @@ dialog.sceneZoom{
 }
 @media(max-height:320px){.sceneZoom .zHint{display:none}}
 `;
-    css.textContent+=bodyCSS;
+    css.textContent+=bodyCSS+'.settings .archiveCard{display:block;min-width:0;padding:1em 0;border-top:1px solid var(--line);overflow-wrap:anywhere;word-break:keep-all}.settings .archiveCard h3{margin:0 0 .45em}.settings .archiveCard p{line-height:1.65;margin:.55em 0 .8em}.settings .archiveCard .primary,.settings .archiveCard .option{min-height:44px;max-width:100%;white-space:normal}.settings .archiveCard .option{color:#503aa4;background:#f1effa;border:0;justify-content:center;padding:9px 14px;width:auto}.settings .archiveCard .option:after{display:none}.settings .archiveHint,.settings .archiveOld{font-size:.92em;opacity:.84}.settings .archiveNote:not(:empty){padding:.8em;border-radius:.6em;background:color-mix(in srgb,currentColor 8%,transparent);line-height:1.65;overflow-wrap:anywhere;margin-bottom:.8em}.settings .archiveOld summary{cursor:pointer;padding:12px 0}';
     const shared=document.createElement('style');shared.textContent=bodyCSS;root.append(shared);
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.6.4',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.7.0',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -12070,7 +12786,7 @@ dialog.sceneZoom{
         const data=JSON.parse(GM_getValue(gmKey,''));
         if(data.schema!==1)throw Error();
         data.preferences={...data.preferences,...change};
-        const text=JSON.stringify(data);GM_setValue(gmKey,text);
+        const text=JSON.stringify(data);Vault.save(gmKey,text);
         if(GM_getValue(gmKey,'')!==text)throw Error();
       }catch{toast('설정을 저장할 수 없어 이번에만 적용합니다.')}
     }
@@ -12101,12 +12817,12 @@ dialog.sceneZoom{
       setMode(true);taps=0;
     }
     function saveView(){
-      if(!st||st.s!==session||!session.id)return;
+      if(!st||st.s!==session||!session.id||session.restored)return;
       const {author,reading,folded}=st;
       savePrefs({welcomed:true,shelves:{...prefs().shelves,[session.id]:{author,reading,folded}}});
     }
     function checkpoint(){
-      if(normal()&&st){capture();flushPosition();saveView()}
+      if(normal()&&st&&!session.restored){capture();flushPosition();saveView()}
     }
     function leave(reset=false){
       checkpoint();
@@ -12227,6 +12943,7 @@ dialog.sceneZoom{
       (get('.panel input')||get('.panel button'))?.focus({preventScroll:true});
     }
     function safeToLeave(){
+      if(st.archiving)return false;
       const dirty=['#mainName','#otherNames','#rename','#writerName','#globalKeys','#roomKeys','#manual'].some(sel=>{
         const field=get(sel);return field&&field.value!==field.defaultValue;
       });
@@ -12254,7 +12971,7 @@ dialog.sceneZoom{
       return '<div class=scroll><div class=intro><div class=row><small class=grow>모아봄 · 시작하기</small>'+B('skip','안내 건너뛰기')+'</div><h2>'+(st.fresh?'모아봄에 오신 걸 환영해요':'이 방의 일기를 모아 볼까요?')+'</h2><p>일기를 요청할 때 쓴 단축어를 골라 주세요. 여러 개 골라도 돼요.</p>'+
         '<div id=scan class=hint role=status></div>'+(trial?B('trialScan','대화 수집 및 단축어 탐색','refresh'):'')+B('haltScan','탐색 중단')+
         '<div id=suggest></div><details id=others><summary>다른 단축어 보기</summary><div></div></details><label>목록에 없다면 직접 입력하세요<textarea id=manual rows=2 placeholder="/일기처럼 한 줄에 하나씩"></textarea></label>'+
-        '<p id=checkKeys></p>'+B('collect','이 방에서 일기 찾기','','primary')+
+        '<p id=checkKeys></p>'+B('collect','이 방에서 일기 찾기','','primary')+(trial?'':B('menu4','백업 파일에서 시작하기','box','option'))+
         '<small>'+(trial?'테스트 결과는 종료할 때 사라져요.':'찾은 일기는 이 브라우저에 저장해요. 단축어는 설정에서 바꿀 수 있어요.')+'</small></div></div>';
     }
     function selectionNote(){
@@ -12432,10 +13149,128 @@ dialog.sceneZoom{
     }
 
 
+    function archiveNotice(n){
+      const notes=[];
+      if(n.held)notes.push('원문·분리 차이 '+n.held+'건');
+      if(n.peopleHeld)notes.push('인물·규칙 보류 '+n.peopleHeld+'건');
+      if(n.linksHeld)notes.push('연결·읽기 위치 보류 '+n.linksHeld+'건');
+      if(n.conflicts)notes.push('기존 값 유지 '+n.conflicts+'건');
+      const added=n.ruleTargets?'기존 방의 작성자 규칙에 대상 '+n.ruleTargets+'건 추가. ':'';
+      return added+(notes.length?notes.join(', ')+'. 적용하지 못한 내용은 원본 파일에 남아요.':'');
+    }
+    function archivePage(){
+      const plan=st.restore;
+      const note='<div class="archiveNote" role="status" aria-live="polite">'+esc(st.backupNote||'')+'</div>';
+      if(trial)return '<p>시험 화면에서는 실제 보관함의 백업 및 복원을 사용할 수 없어요.</p>';
+      if(Vault.blocked)return '<p role="alert">중단된 복원을 확인하지 못했어요. 다른 탭을 닫고 저장 공간과 권한을 확인한 뒤 새로고침하세요. 저장 데이터를 지우지 마세요.</p>';
+      if(st.archiving)return note;
+      if(plan){
+        const x=plan.summary,n=plan.stats;
+        return '<section class="archiveCard"><h3>복원 전 확인</h3><p>'+esc(new Date(plan.date).toLocaleString('ko-KR'))+'에 만든 백업</p>'+
+          '<p>채팅방 '+x.rooms+'개 · 응답 '+x.responses+'개 · 일기 '+x.diaries+'편 (목록 제외 '+x.hidden+'편 포함)<br>공통 단축어 '+x.common+'개 · 방별 단축어 '+x.local+'개</p>'+
+          '<p><strong>새 방 '+n.newRooms+'개 · 일기 추가 '+n.added+'편</strong><br>중복 '+n.duplicates+'편 · 보류 '+n.heldDiaries+'편<br>단축어 추가 '+n.shortcuts+'개</p>'+
+          '<p>이 기기의 수정 내용과 읽던 위치를 우선해요. 해제한 단축어에 해당하는 일기와 제외한 일기는 목록에 보이지 않을 수 있어요.</p>'+
+          (archiveNotice(n)?'<p class="archiveNote">'+archiveNotice(n)+'</p>':'')+
+          '<p>'+(plan.verified?'저장된 계정 단서가 일치해요.':'저장 자료만으로 계정을 모두 확인할 수 없어요.')+' 현재 크랙 계정에서 직접 만든 파일인지 확인하세요.</p>'+
+          '<div class="wrap">'+B('archiveCancel','취소')+B('archiveApply','확인하고 복원','','primary')+'</div></section>';
+      }
+      return note+'<section class="archiveCard"><h3>데이터 백업</h3><p>모든 채팅방에 저장한 일기와 편집 내용, 단축어와 읽기 설정을 한 파일로 내려받아요.</p>'+
+        B('archiveSave','백업 파일 다운로드','','primary')+
+        '<p class="archiveHint">일기 원문과 인물 정보가 암호화 없이 들어갑니다. 개인 공간에 보관하고 다른 사람과 공유하지 마세요.</p></section>'+
+        '<section class="archiveCard"><h3>데이터 복원</h3><p>이 기기의 기록을 유지하고 백업에만 있는 내용을 추가해요. 파일을 확인한 뒤 복원할 수 있어요.</p>'+
+        B('archivePick','백업 파일 불러오기','','option')+
+        '<p class="archiveHint">직접 만든 모아봄 백업 JSON 파일만 선택하세요. 최대 64MiB까지 열 수 있어요.</p></section>'+
+        '<details class="archiveOld"><summary>이전 시험본을 사용하셨나요?</summary>'+option('migrate','이전 설정 가져오기','box')+'<p role=status id=migration></p></details>';
+    }
+    function archiveError(err){
+      const msg={
+        'archive-format':'모아봄 전체 백업 파일이 아니에요. 시험본 파일은 이전 설정 가져오기를 이용하세요.',
+        'archive-version':'지원하지 않는 백업 버전이에요. 프로그램 버전을 확인하세요.',
+        'archive-size':'파일 크기나 데이터 범위가 처리 한도를 넘었어요. 파일은 최대 64MiB입니다.',
+        'archive-invalid':'백업 데이터나 이 기기의 저장 항목이 올바르지 않아요.',
+        'archive-checksum':'파일 내용이 달라졌거나 일부가 누락됐어요. 원본 백업을 확인하세요.',
+        'archive-range':'일기 원문과 분리 범위가 맞지 않아요.',
+        'archive-permission':'전체 설정을 읽고 복구할 권한이 필요해요. 사용자 스크립트의 권한을 확인하세요.',
+        'archive-storage':'일부 저장 영역을 읽을 수 없거나 지원하지 않는 자료가 있어요.',
+        'archive-account':'다른 계정의 자료가 섞일 수 있어 중단했어요. 한 계정의 자료만 사용할 수 있어요.',
+        'archive-busy':'수집과 저장을 마친 뒤 다시 시도하세요.',
+        'archive-changed':'확인 중에 자료가 달라졌어요. 파일을 다시 선택하세요.',
+        'archive-write':'저장하지 못했어요. 권한과 저장 공간을 확인하세요.',
+        'archive-recover':'중단된 복원 확인이 필요해요. 다른 탭을 닫고 여유 공간을 확보한 뒤 새로고침하세요.',
+        stale:'다른 탭에서 복원했어요. 새로고침 후 다시 시도하세요.'
+      };
+      if(err?.name==='SyntaxError')return '올바른 JSON 형식이 아니에요. 파일을 확인하세요.';
+      return msg[err?.message]||storageError(err);
+    }
+    const picker=btn('archiveFile');
+    let picking;
+    picker.onchange=()=>{
+      const file=picker.files?.[0];picker.value='';
+      if(file&&picking===st&&st?.settings&&st.sub===4)archiveAction('readFile',file);
+      picking=null;
+    };
+    async function archiveAction(action,file){
+      if(trial||st.archiving||!st.settings||st.sub!==4)return;
+      if(action==='archivePick'){picking=st;picker.click();return}
+      const state=st,s=session,plan=st.restore;
+      const here=()=>session===s&&st===state&&reader.open&&st.settings&&st.sub===4&&room()===s.id;
+      st.restore=null;st.backupNote='';
+      if(action==='archiveCancel')return draw();
+      const applying=action==='archiveApply',saving=action==='archiveSave';
+      st.archiving=true;
+      st.backupNote=saving?'모든 채팅방과 설정을 확인하고 있어요…':applying?'저장 중입니다. 이 탭을 열어 두세요.':'파일과 현재 자료를 비교하고 있어요…';
+      draw();
+      try{
+        await new Promise(resolve=>setTimeout(resolve,20));
+        if(!here())return;
+        Vault.available(s);
+        if(!applying){
+          if(saving&&s.dirty)remember(s);
+          if(s.positionSave)await s.positionSave;
+          if(s.positionFailed)throw Error('archive-storage');
+        }
+        if(saving){
+          const {data}=await Vault.snapshot(s);
+          const text=await Archive.encode(data);
+          if(!here())return;
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(new Blob([text],{type:'application/json;charset=utf-8'}));
+          link.download='Moabom-backup-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
+          root.append(link);
+          try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000)}
+          const totals=Archive.summary(data);
+          st.backupNote='채팅방 '+totals.rooms+'개 · 일기 '+totals.diaries+'편 다운로드를 요청했어요. 다운로드 폴더에서 파일을 확인하세요.';
+        }else if(applying&&plan){
+          const changed=await Vault.apply(plan,here);
+          if(!changed){state.backupNote='추가할 자료가 없어 기존 상태를 유지했어요. '+archiveNotice(plan.stats);return}
+          s.restored=true;s.dirty=false;
+          if(session!==s)return;
+          const reopen=here();
+          reset();
+          if(reopen){
+            const next=session;
+            await next.ready;
+            if(session!==next||room()!==next.id)return;
+            btn('open').click();
+            st.settings=true;st.sub=4;
+            const n=plan.stats;
+            st.backupNote='복원 완료 · 일기 '+n.added+'편 추가, 중복 '+n.duplicates+'편, 보류 '+n.heldDiaries+'편. 단축어 '+n.shortcuts+'개 추가. '+archiveNotice(n)+' 다른 탭은 새로고침하세요.';
+            draw();
+          }
+        }else if(file)state.restore=await Vault.prepare(s,file);
+      }catch(err){
+        state.backupNote=(saving?'백업 중단 · ':applying?'복원 중단 · ':'파일 확인 중단 · ')+archiveError(err);
+      }finally{
+        state.archiving=false;
+        if(here())draw();
+      }
+    }
+
+
     function config(v){
       let html='',i=st.sub;
       if(i<0)html=names.map((n,i)=>option('menu'+i,n,['book','person','refresh','list','box','info','info'][i])).join('');
-      if(i===4)html='<p>일기 전체 백업과 복원은 준비 중입니다. 기존 시험본에서 만든 설정 이전 파일만 가져올 수 있습니다.</p>'+option('migrate','이전 설정 가져오기','box')+'<p role=status id=migration></p>';
+      if(i===4)html=archivePage();
       if(i===0)html='<div class=sample><p>오늘의 한 페이지</p>나만의 속도로 읽어 보세요.</div>'+v.preferences;
       if(i===1)html=peoplePanel();
       if(i===2)html='<p>한 줄에 하나씩 입력하세요. 새로 등록한 단축어로 과거 대화까지 찾으려면 전체 갱신하세요.</p><label>모든 방 공통<textarea id=globalKeys>'+esc(btn('common').value)+'</textarea></label><label>이 방 전용<textarea id=roomKeys>'+esc(btn('local').value)+'</textarea></label>'+B('saveKeys','단축어 저장','','primary')+option('refresh','일반 갱신','refresh')+option('full','전체 갱신','refresh');
@@ -12612,6 +13447,7 @@ dialog.sceneZoom{
       if(st.small||st.folded)get('article')?.focus({preventScroll:true});
     }
     function back(){
+      if(st.restore){st.restore=null;return draw()}
       if(get('.veil'))return dismiss();
       if(st.pick)return finishPick();
       if(st.settings){if(st.sub>=0)st.sub=-1;else st.settings=false}
@@ -12971,8 +13807,9 @@ dialog.sceneZoom{
             if(all||future){
               const rule=BookList.makeRule(card,name,type,all,future,s.authors.cards,s.edits,s.catalog.serial);
               rule.id=edits.version;rule.person=person.id;
+              if(edits.retiredRules)edits.retiredRules=edits.retiredRules.filter(k=>k!==Archive.ruleKey(rule));
               edits.authorRules=[...(edits.authorRules||[]),rule];
-            }else edits[row.uid]={...edit,author:name,person:person.id};
+            }else edits[row.uid]={...edit,author:name,person:person.id,authorCleared:false};
           });
         }catch(err){get('#writerNotice').textContent=err.message}
       }
@@ -12985,7 +13822,7 @@ dialog.sceneZoom{
           area.scrollIntoView?.({block:'nearest'});
         }
         if(key==='saveWriter')submit();
-        if(key==='resetWriter')saveWriter(edits=>{const next={...edit};delete next.author;delete next.person;edits[row.uid]=next});
+        if(key==='resetWriter')saveWriter(edits=>{const next={...edit};delete next.author;delete next.person;next.authorCleared=true;edits[row.uid]=next});
       };
       refresh();
       if(quick)get('[data-a=acceptWriter]').focus({preventScroll:true});
@@ -13041,7 +13878,9 @@ dialog.sceneZoom{
       const a=get('article'),pos=a&&measure(a);
       if(action==='default')st.style={...ui.defaults};
       else {const [,key,value]=action.split(':');st.style=styleOf({...st.style,[key]:+value})}
-      savePrefs({reading:st.style});
+      const prior=prefs(),fields=prior.readingFields||Object.keys(prior.reading||{});
+      const readingFields=action==='default'?Object.keys(st.style):[...new Set([...fields,action.split(':')[1]])];
+      savePrefs({reading:st.style,readingFields});
       const box=get('.prefs .panel')||get('.settings');
       for(const b of box.querySelectorAll('button[aria-pressed]')){
         const [,key,value]=b.dataset.a.split(':'),on=st.style[key]===+value;
@@ -13127,6 +13966,9 @@ dialog.sceneZoom{
       });
     }
     async function act(a){
+      if(st.archiving)return;
+      if(a.startsWith('archive'))return archiveAction(a);
+      if(st.restore)st.restore=null;
       const row=current(),c=row?.card;
       if(a==='exclude'||a.startsWith('record'))return recordAction(a);
       if(a.startsWith('people'))return peopleAction(a);
@@ -13137,6 +13979,10 @@ dialog.sceneZoom{
         const count=st.rows.filter(r=>r.card.classification.rule===id).length;
         if(!window.confirm(unlink?'연결을 해제하고 '+count+'편을 다시 분류할까요? 직접 지정한 이름은 유지됩니다.':'기존 적용 범위를 유지하고 새 일기에 적용을 중단할까요?'))return;
         return saveWriter(edits=>{
+          if(unlink){
+            const removed=edits.authorRules.find(r=>r.id===id);
+            if(removed)edits.retiredRules=[...new Set([...(edits.retiredRules||[]),Archive.ruleKey(removed)])];
+          }
           edits.authorRules=edits.authorRules.flatMap(r=>r.id!==id?[r]:unlink?[]:[{...r,until:session.catalog.serial}]);
         });
       }
@@ -13145,7 +13991,15 @@ dialog.sceneZoom{
       if(/^s\d+$/.test(a)){
         const r=st.rows[+a.slice(1)];if(r)toggleStar(r);return;
       }
-      if(/^menu\d$/.test(a)){st.selected=null;st.sub=+a.slice(4);return draw()}
+      if(/^menu\d$/.test(a)){
+        if(a==='menu4'){
+          if(!safeToLeave())return;
+          if(session.dirty)remember(session);
+          if(!run&&session.startup?.scan?.busy)session.startup.scan.ac.abort();
+          st.settings=true;
+        }
+        st.selected=null;st.sub=+a.slice(4);return draw();
+      }
       if(a.startsWith('set:')||a==='default')return tune(a);
       switch(a){
         case 'close':if(safeToLeave())closeReader();return;
@@ -13292,11 +14146,14 @@ dialog.sceneZoom{
     if(!trial)window.addEventListener('pagehide',checkpoint);
     const readStyle=()=>st?.style||styleOf(prefs().reading||{size:prefs().fontSize});
     const inspecting=()=>st?.s===session&&st.inspecting;
-    return {normal,enter,leave,draw,changed,progress,back,escape,outside,readStyle,inspecting};
+    return {normal,enter,leave,draw,changed,progress,back,escape,outside,readStyle,inspecting,
+      archiving:()=>normal()&&st?.settings&&st.sub===4};
   })();
 
+  Vault.boot(()=>{
   reset();
   document.body.append(host);
+  });
   function startTrial(mode){
     if(run?.busy||session.writing||session.loading||session.startup?.scan?.busy){
       btn('trialState').textContent='조회와 저장이 끝난 뒤 시작하세요.';return;
@@ -13337,8 +14194,8 @@ dialog.sceneZoom{
   }
 
 
-  setInterval(() => { if (room() !== active) reset(); else closeCast.check(); },300);
-  window.addEventListener('pagehide',()=>{closeCast();session.startup?.scan?.ac.abort();remember(session);run?.ac.abort();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden) remember(session);});
-  window.addEventListener('pageshow',e=>{if(e.persisted) reset();});
+  setInterval(() => { if(!session)return; if (room() !== active) reset(); else closeCast.check(); },300);
+  window.addEventListener('pagehide',()=>{if(!session)return;closeCast();session.startup?.scan?.ac.abort();remember(session);run?.ac.abort();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&session) remember(session);});
+  window.addEventListener('pageshow',e=>{if(e.persisted&&session) reset();});
 })(null,(...args)=>GM_getValue(...args),(...args)=>GM_setValue(...args));

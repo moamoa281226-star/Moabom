@@ -429,4 +429,139 @@ assert.ok(fallback.reader.includes('<p>앞\n**글**\n끝</p>'));
  assert.ok(typeset(banner).includes('<span class="spacedWord">B L U E</span>   <span class="spacedWord">S K Y</span>'));
  assert.ok(typeset(banner,'S K Y').includes('<mark>S K Y</mark>'));
 }
-console.log('Moabom '+version+' OK',files);
+// Offline archive contract. Deliberately reuse the same prose under different
+// requests, and number the source and target in opposite orders.
+async function checkArchive(){
+ const crypto=require('node:crypto').webcrypto;
+ const {Archive,indexBook}=Function('crypto','keys',js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+
+   js.slice(js.indexOf('  function readingUnits('),js.indexOf('  const reader=btn('))+
+   ';return {Archive,indexBook}')(crypto,['/일기']);
+ const id='b'.repeat(24),key='crackHistory.preferences.v1';
+ async function fixture(numbers){
+   const entries=numbers.map(n=>{
+     const request={id:'q'+n,text:'/일기',number:n*2+1},response={id:'r'+n,text:'새벽의 일기\n산책 🌲  (*_*)',number:n*2+2};
+     return {request,response,state:'active',inputs:[{text:request.text}],method:'직접 선택'};
+   });
+   const book={schema:1,id,revision:1,count:10,entries};
+   const state={catalog:{format:1,groups:{},serial:0,issues:[]},edits:{}};
+   const {catalog,edits}=await indexBook(state,book,['/일기']);
+   assert.equal(catalog.serial,numbers.length);
+   return {rooms:[{id,book,catalog,edits,picks:[]}],settings:{[key]:{schema:1,common:['/일기'],rooms:{},preferences:{}}}};
+ }
+ const a=await fixture([1,2]),b=await fixture([3,1]);
+ a.rooms[0].edits.d1={title:'현재',favorite:false};
+ b.rooms[0].edits={d1:{title:'새 제목'},d2:{title:'이전',favorite:true,excluded:true}};
+ b.rooms[0].position={uid:'d1',id:'q3',sourceId:'r3',fraction:.6};
+ b.settings[key].rooms[id]=['/메모'];
+ const raw=await Archive.encode(b);
+ const {body}=await Archive.decode(raw);
+ assert.deepEqual(body.data,JSON.parse(JSON.stringify(b)));
+ await assert.rejects(Archive.decode(raw.replace('새 제목','다른 제목')),/checksum/);
+ await assert.rejects(Archive.decode(raw.replace('"formatVersion":1','"formatVersion":9')),/version/);
+ const p=await Archive.plan(a,body.data);
+ assert.equal(p.stats.added,1);assert.equal(p.stats.duplicates,1);
+ assert.equal(a.rooms[0].book.entries.length,2);
+ const room=p.updates[0];
+ assert.equal(room.book.entries.length,3);
+ assert.equal(room.edits.d3.title,'새 제목');
+ assert.deepEqual(room.edits.d1,{title:'현재',favorite:false,excluded:true});
+ assert.equal(room.position.uid,'d3');
+ assert.deepEqual(p.settings[key].rooms[id],['/메모']);
+ const again=await Archive.plan({rooms:p.updates,settings:p.settings},body.data);
+ assert.equal(again.updates.length,0);
+ Object.values(body.data.rooms[0].catalog.groups)[0].rows[0].piece.spans[0].end=1e6;
+ await assert.rejects(Archive.encode(body.data),/range/);
+
+ // Same author change, different local IDs. Exercise the actual rule maker
+ // and resolver on both sides of the serialized backup boundary.
+ const {facts,makeRule,resolve}=api.BookList;
+ const writer=type=>facts({names:['Anne'],state:type==='alias'?'suggested':'review',reason:'requestOnly',
+   evidence:[{kind:type==='alias'?'title':'request',choices:[{raw:'Anne',name:'Anne'}]}]});
+ async function withRule(numbers,type,selected,to='Ann',future=false){
+   const data=await fixture(numbers),room=data.rooms[0];
+   const cards=selected.map(n=>({writer:writer(type),uid:'d'+(numbers.indexOf(n)+1)}));
+   const rule=makeRule(cards[0],to,type,true,future,cards,{},numbers.length);
+   room.edits={version:1,writerPeople:[{id:'p1',name:to}],authorRules:[{...rule,id:1,person:'p1'}]};
+   return data;
+ }
+ async function combine(local,foreign){
+   const file=await Archive.decode(await Archive.encode(foreign));
+   const plan=await Archive.plan(local,file.body.data);
+   return {rooms:plan.updates.length?plan.updates:local.rooms,settings:plan.settings,stats:plan.stats,changed:plan.updates.length>0};
+ }
+ const dataOf=x=>({rooms:x.rooms,settings:x.settings});
+ const show=(x,n,type='alias')=>resolve(writer(type),'d'+n,x.rooms[0].edits);
+ const ten=Array.from({length:10},(_,i)=>i+1),five=[15,14,13,12,11];
+ for(const type of ['alias','same']){
+   const pc=await withRule(ten,type,ten),mobile=await withRule(five,type,five);
+   assert.equal(show(mobile,1,type).group,'Ann');
+   const merged=await combine(pc,mobile);
+   for(let i=1;i<=15;i++)assert.equal(show(merged,i,type).group,'Ann',type+' d'+i+' lost its change');
+   assert.equal(show(merged,16,type).source,'auto');
+   assert.equal(merged.rooms[0].edits.authorRules.length,1);
+   assert.equal(merged.stats.peopleHeld,0);
+   assert.equal((await combine(dataOf(merged),mobile)).changed,false);
+   const copy=await combine(await fixture([]),dataOf(merged));
+   assert.equal(show(copy,15,type).group,'Ann');
+   assert.equal((await combine(dataOf(copy),dataOf(merged))).changed,false);
+
+   // Incoming d1 -> local d4, d2 -> d2, d3 -> d3. Leave d5 untouched.
+   const partial=await withRule([1,2,3],type,[1,2]);
+   const remote=await withRule([4,2,3,5],type,[4,2,3]);
+   const joined=await combine(partial,remote);
+   assert.deepEqual(joined.rooms[0].edits.authorRules[0].ids.slice().sort(),['d1','d2','d3','d4']);
+   assert.equal(show(joined,5,type).source,'auto');
+   assert.equal((await combine(dataOf(joined),remote)).changed,false);
+   const conflict=await combine(await withRule([1],type,[1],'Annie'),remote);
+   assert.equal(show(conflict,1,type).group,'Annie');
+   assert.equal(show(conflict,2,type).source,'auto');
+   assert.equal(conflict.stats.peopleHeld,1);
+   assert.deepEqual(conflict.rooms[0].edits.writerPeople.map(p=>p.name),['Annie']);
+   const retired=await fixture([1]);
+   retired.rooms[0].edits.retiredRules=[Archive.ruleKey(remote.rooms[0].edits.authorRules[0])];
+   const rejected=await combine(retired,remote);
+   assert.equal(rejected.stats.peopleHeld,1);
+   assert.equal(show(rejected,2,type).source,'auto');
+   assert.equal((await combine(dataOf(rejected),remote)).changed,false);
+
+   // The live rule already covered d3 by interval. Importing historical
+   // rows must not cover d5, but the next real collection is still covered.
+   const live=await withRule([1,2,3],type,[1],'Ann',true);
+   live.rooms[0].edits.authorRules[0].after=2;
+   const extended=await combine(live,await withRule([4,5],type,[4]));
+   assert.deepEqual([1,2,3,4,5,6].map(n=>show(extended,n,type).source),[type,'auto',type,type,'auto',type]);
+   assert.equal(extended.stats.peopleHeld,1);
+   const frozen=await withRule([1,2,3],type,[1]);
+   Object.assign(frozen.rooms[0].edits.authorRules[0],{after:1,until:2});
+   const active=await withRule([4,3,5],type,[4],'Ann',true);
+   active.rooms[0].edits.authorRules[0].after=1;
+   const fixed=await combine(frozen,active);
+   assert.deepEqual([1,2,3,4,5,6].map(n=>show(fixed,n,type).source),[type,type,'auto',type,type,'auto']);
+   assert.equal(fixed.stats.peopleHeld,1);
+   assert.equal((await combine(dataOf(fixed),active)).changed,false);
+   const stopped=await withRule([5,4,3],type,[5]);
+   Object.assign(stopped.rooms[0].edits.authorRules[0],{after:1,until:2});
+   const oldRange=await combine(await fixture([3,4]),stopped);
+   assert.deepEqual([1,2,3,4].map(n=>show(oldRange,n,type).source),['auto',type,type,'auto']);
+   const direct=await withRule([1,2,3],type,[1]);
+   Object.assign(direct.rooms[0].edits,{d2:{author:'Alice'},d3:{authorCleared:true}});
+   const protectedRows=await combine(direct,remote);
+   assert.equal(show(protectedRows,2,type).group,'Alice');
+   assert.equal(show(protectedRows,3,type).source,'auto');
+   assert.equal(show(protectedRows,4,type).group,'Ann');
+   assert.equal(protectedRows.stats.peopleHeld,1);
+ }
+ const cross=await combine(await withRule([1],'same',[1],'Annie',true),await withRule([1,2],'alias',[1,2],'Ann',true));
+ assert.equal(show(cross,1,'same').group,'Annie');
+ assert.equal(show(cross,2,'same').group,'Ann');
+ assert.equal(show(cross,3,'same').group,'Annie');
+ assert.equal(cross.stats.peopleHeld,1);
+ const local=await withRule([1],'alias',[1]);
+ const incoming=await withRule([2],'alias',[2]);
+ incoming.rooms[0].edits.directory={groups:[{id:'g2',names:['Anne Marie','Ann'],label:'Anne Marie'}],apart:[]};
+ const guarded=await combine(local,incoming);
+ assert.equal(guarded.stats.peopleHeld,1);
+ assert.equal(show(guarded,1).group,'Ann');
+ assert.equal(show(guarded,2).group,'Ann');
+}
+checkArchive().then(()=>console.log('Moabom '+version+' OK',files)).catch(err=>{console.error(err);process.exitCode=1});
