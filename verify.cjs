@@ -1081,4 +1081,38 @@ async function checkArchive(){
  RoomOwner.capture(scanned,recent,[{...row,raw:{userId:'someone-else'}}]);
  assert.equal(RoomOwner.inspect(recent).status,'mixed');
 }
+// Presentation preferences must be independent of both room IDs and archives.
+{
+ const start=js.indexOf('const appearance=(()=>{'),end=js.indexOf('// Plans are keyed',start);
+ assert(start>0&&end>start);
+ const source=js.slice(start,end).replace('return {theme,load,control,start,act,change,dismiss,stop,react}',
+   'return {theme,load,active,save,quiet,run,themes}');
+ const session={},db=new Map(),screen={reduced:false},calls=[];
+ const style=Function('session','window','GM_getValue','Vault','RoomOwner','find',source+';return appearance')(
+   session,{matchMedia:()=>({matches:screen.reduced})},(k,d)=>db.get(k)??d,
+   {save:(k,v)=>db.set(k,v)},{valid:v=>typeof v==='string'&&/^\d+\.\d+\.\d+$/.test(v)},()=>null);
+ style.themes.get('pc').opening=()=>calls.push('pc');
+ const visit=(room,owner,group='pc')=>{
+   session.id=room;session.folioOwner=owner;
+   const m={page:'list',group,entering:true};
+   if(style.theme(m)){style.load(m);style.run(m)}
+   return m
+ };
+ const one='1.2.3',two='4.5.6';
+ for(const group of ['all','diary','general','doc','custom'])assert(!style.theme(visit('room1',one,group)));
+ const a=visit('room1',one);
+ assert(style.active(a));assert.equal(a.look.play,'once');
+ visit('room2',one);assert.deepEqual(calls,['pc']);
+ visit('room2',two);assert.deepEqual(calls,['pc','pc']);
+ a.look.mode='plain';style.save(a);
+ assert(!style.active(visit('room3',one)));assert(style.active(visit('room3',two)));
+ a.look.mode='theme';a.look.play='always';style.save(a);
+ visit('room1',one);visit('room2',one);assert.equal(calls.length,4);
+ screen.reduced=true;visit('room1',one);assert.equal(calls.length,4);
+ screen.reduced=false;a.look.play='never';style.save(a);visit('room1',one);
+ assert.equal(calls.length,4);style.run(a,true);assert.equal(calls.length,5);
+ a.look.still=true;style.run(a,true);assert.equal(calls.length,5);
+ visit('unverified',null);assert.equal(db.size,2);
+ for(const key of db.keys())assert(!key.startsWith('crackHistory.'));
+}
 checkArchive().then(()=>console.log('Moabom '+version+' OK',files)).catch(err=>{console.error(err);process.exitCode=1});

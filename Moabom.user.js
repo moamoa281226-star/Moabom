@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.8.5
+// @version      0.8.6
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.8.5', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.8.6', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -7868,7 +7868,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.8.5',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.8.6',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -10013,7 +10013,7 @@ function parse(field,known){
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.8.5',minReader:'0.8.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.8.6',minReader:'0.8.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -14650,7 +14650,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.8.5',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.8.6',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -15214,7 +15214,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.8.5',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.8.6',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -15342,6 +15342,308 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 
 
       `;
+      sheet.textContent+=`
+        /* Shared destination controls */
+        .has-look .looks{color:var(--v);font-weight:700;gap:5px}
+        .looks svg:last-child{width:15px}
+        .look-menu{position:absolute;z-index:5;right:12px;top:62px;max-height:calc(100% - 74px);width:min(324px,100% - 24px);padding:8px 16px 16px;border:1px solid var(--line);border-radius:17px;box-shadow:0 10px 42px #24244338;background:var(--bg)}
+        .look-menu .row{min-height:46px;justify-content:space-between}
+        .look-menu label{font-size:14px;font-weight:600;cursor:pointer}
+        .look-menu label:has(input){justify-content:flex-start}
+        .look-menu select{background:var(--soft);padding:7px;border:1px solid var(--line);border-radius:8px}
+        .look-menu input{width:18px;height:18px;accent-color:var(--v)}
+        .look-menu small{display:block;margin-block:6px}
+        .look-menu .tint{width:100%;margin-top:6px}
+        .looks-choice{display:flex;gap:8px;margin:3px 0 12px}
+        .looks-choice button{flex:1;border:1px solid var(--line);padding:9px 2px;flex-direction:column;font-size:14px}
+        .looks-choice button[aria-pressed=true]{border-color:var(--v);background:var(--pale);color:var(--v)}
+        .looks-choice svg{width:26px;height:26px}
+        .look-tip{display:flex;align-items:center;justify-content:center;gap:6px;font-size:0;padding-top:10px}
+        .look-tip button{font-size:13px;min-height:38px;flex:1;padding:0 4px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+        .look-tip button:first-child{border-color:var(--v);color:var(--v);background:var(--pale)}
+        .look-tip svg{width:16px}
+        @container(max-width:800px){
+          .desktop .opening{--cap:54px}
+          .has-look header{height:54px;padding:0 8px;gap:2px}
+          .has-look header .exit{margin-left:4px}
+          .has-look header .exit:before{display:none}
+          .has-look header .exit svg{display:block}
+          .look-menu{top:50px;max-height:calc(100% - 60px)}
+        }
+        @container(max-width:420px){
+          .has-look header .room,.looks svg:last-child{display:none}
+          .has-look header button{min-width:40px;padding-inline:6px}
+        }
+        /* PC desktop. Paper, type and spacing are reader preferences. */
+        #app.desktop{--frame:#645e9e;--lip:#8582bf;--bar:linear-gradient(105deg,#9edcf6,#d2d6ff);--desk:linear-gradient(135deg,#cff2ff,#cbc9fa);--dot:#ffffffaa;--glass:#f6fcff;--accent:#504c88;--selection:#e1e7ff;--v:#554b9d;--line:#d9dcef}
+        #app.desktop.dark{--frame:#9898d5;--lip:#39375c;--bar:linear-gradient(105deg,#335278,#534f87);--desk:linear-gradient(140deg,#21374d,#38365d);--dot:#dadaff22;--glass:#22263c;--accent:#e4e4ff;--selection:#414573;--v:#cdc5ff;--line:#464966}
+        .desktop main{position:relative;background:radial-gradient(var(--dot) 1px,transparent 1.5px) 0 0/11px 11px,var(--desk);padding:19px 22px 23px 18px;gap:17px}
+        .desktop aside,.desktop .reader,.pc-boot{background:var(--glass);border:2px solid var(--frame);border-radius:10px;box-shadow:4px 5px var(--lip);overflow:hidden}
+        .desktop aside{flex-basis:clamp(276px,29cqw,330px);color:var(--accent)}
+        .desktop .reader{background:var(--paper)}
+        .desktop .tools{padding:0 13px 10px}
+        .desktop .pc-bar{background:var(--bar);color:var(--accent);border-bottom:2px solid var(--frame);padding:0 13px;min-height:36px;flex:none;font:700 14px/1.25 Consolas,"Malgun Gothic",monospace;letter-spacing:0}
+        .desktop .tools .pc-bar{margin:0 -13px;padding-right:4px;gap:7px}
+        .pc-bar h2,.pc-bar small{font:inherit;color:inherit;letter-spacing:inherit}
+        .pc-bar small{font-size:12px;font-weight:500}
+        .pc-bar button{min-height:40px;padding:0 8px;font-size:13px;gap:4px}
+        .pc-bar button svg,.pc-path svg{width:16px;height:16px}
+        .desktop .pc-path{display:flex;align-items:center;gap:7px;margin:12px 1px;font:13px Consolas,"Malgun Gothic",monospace}
+        .pc-path span{opacity:.7}
+        .desktop .search{border-radius:9px}
+        .desktop .search input{height:42px}
+        .desktop .items{padding:0 12px 12px}
+        .desktop .item{min-height:78px;padding:11px 8px;gap:12px;border-radius:0;border-left:3px solid transparent;margin:0;border-bottom:1px solid var(--line)}
+        .desktop .item.current{border-left-color:var(--accent);background:var(--selection)}
+        .desktop .item b{margin:0 0 4px}
+        .desktop .item small{color:var(--accent)}
+        .desktop .item small:empty,.desktop .item>svg{display:none}
+        .folder{flex:none;position:relative;width:29px;height:21px;border:2px solid #655c9d;border-radius:2px;background:#b9ebff;box-shadow:2px 2px #a6a0d4,inset 0 4px white}
+        .folder:before{content:"";position:absolute;left:-2px;top:-7px;width:12px;height:5px;background:#c8c8fc;border:2px solid #655c9d;border-bottom:0}
+        .current .folder{background:#ffdaec}
+        .current .folder:after{content:"";position:absolute;left:5px;top:6px;width:14px;height:9px;background:#655c9d;clip-path:polygon(0 0,15% 0,15% 42%,0 42%,0 0,85% 0,100% 0,100% 42%,85% 42%,85% 0,65% 0,65% 60%,75% 60%,75% 80%,60% 80%,60% 100%,40% 100%,40% 80%,25% 80%,25% 60%,40% 60%,40% 80%,60% 80%,60% 60%,65% 60%,65% 0)}
+        .desktop .pixel{width:14px;height:13px;shape-rendering:crispEdges}
+        .desktop .machine{width:26px;height:25px;shape-rendering:crispEdges}
+        .pc-bar .cut{margin-left:5px}
+        .desktop footer{background:var(--bg);border-top:1px solid var(--line);color:var(--accent);padding-block:0;min-height:48px}
+        .desktop .reader footer{justify-content:space-between}
+        .desktop .page{padding-block:23px 40px}
+        .desktop .title{margin-bottom:1.2em;border-bottom:1px dashed var(--frame);padding-bottom:9px}
+        .desktop .title h1{color:var(--accent);font-size:clamp(21px,2.3cqw,26px);margin-bottom:4px}
+        .desktop .title .pc-duplicate{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+        .desktop .title details{border:0;padding:0;margin:5px 0}
+        .desktop .title .actions{gap:2px;margin:0}
+        .desktop .title{display:flex;flex-wrap:wrap;align-items:center;gap:0 5px}
+        .desktop .title h1{flex:0 0 100%}
+        .desktop .title .pc-duplicate{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+        .desktop .title details{border:0;padding:0;margin:0 auto 0 0;line-height:1.5}
+        .desktop .title summary{padding-block:10px}
+        .desktop .title details[open]{width:100%}
+        .desktop .title small{width:100%}
+        .desktop .actions button{min-height:40px;font-size:14px;padding:0 9px}
+        .desktop .mb-heading{border-bottom:1px dashed var(--frame);padding-bottom:.2em}
+        .desktop .mb-nav{background:var(--glass)}
+        @container(max-width:970px){
+          .desktop main{padding:10px 14px 14px 10px;gap:12px}
+          .desktop aside{flex-basis:265px}
+        }
+        @container(max-width:800px){
+          .desktop main{padding:8px 11px 11px 8px}
+          .desktop aside{flex:1}
+          .desktop .page{padding-block:16px 28px}
+          .desktop .reader .pc-bar{min-height:31px}
+        }
+        @container(max-width:420px){
+          .desktop main{padding:5px 7px 8px 4px}
+          .desktop aside,.desktop .reader{box-shadow:3px 3px var(--lip);border-radius:7px}
+          .desktop .page{padding-inline:max(6px,var(--pad) - 4px)}
+          .desktop footer{min-height:46px}
+        }
+        @media(max-height:500px){
+          .desktop main{padding-block:3px 6px}
+          .desktop .pc-path,.desktop .look-tip{display:none}
+          .desktop .tools .pc-bar{margin-bottom:4px}
+        }
+        @keyframes mb-arrive{from{opacity:.55;transform:translateY(6px)}to{opacity:1;transform:none}}
+        @keyframes mb-pick{50%{transform:translateY(-3px) rotate(-7deg)}}
+        @keyframes mb-power{0%{opacity:1}85%{opacity:1}100%{opacity:0}}
+        @keyframes mb-meter{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
+        @keyframes mb-pop{from{transform:scale(.86);opacity:0}to{transform:scale(1);opacity:1}}
+        .desktop .opening{position:absolute;inset:var(--cap,71px) 0 0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(var(--dot) 1px,transparent 1.5px) 0 0/11px 11px,var(--desk);animation:mb-power 1.72s both}
+        .pc-boot{width:min(326px,85%);border-radius:5px;animation:mb-pop .32s ease-out both}
+        .boot-body{display:flex;gap:16px;align-items:center;padding:25px 20px 29px;font:bold 15px Consolas,monospace;color:var(--accent)}
+        .boot-body .machine{width:50px;height:46px}
+        .boot-body i{display:block;margin:12px 2px 0;height:14px;background:repeating-linear-gradient(90deg,#8980d3 0 8px,#fffa 8px 10px);outline:1px solid var(--frame);outline-offset:2px;transform-origin:left;animation:mb-meter 1s steps(16) .25s both}
+        .opening button{background:var(--glass);color:var(--accent);border:1px solid var(--frame);min-height:40px}
+        .desktop:not(.still) .just-opened{animation:mb-arrive .22s ease-out}
+        .desktop:not(.still) .just-picked .folder{animation:mb-pick .26s ease-out}
+        @media(prefers-reduced-motion:reduce){
+          .desktop .just-opened,.desktop .just-picked .folder{animation:none!important}
+          .desktop .opening{display:none}
+        }
+      `;
+      // Destination appearance is local UI state. Do not add it to the archive,
+      // collection settings or body caches. An unidentified book gets session state.
+      const appearance=(()=>{
+        const themes=new Map([['pc',{id:'desktop',label:'PC',icon:'pc',decorate:desktop,opening:boot}]]);
+        const options={once:'처음에만 재생',always:'항상 재생',never:'재생 안 함'};
+        const theme=m=>m.page==='list'&&themes.get(m.group);
+        const quiet=m=>m.look.still||!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const active=m=>theme(m)&&m.look.mode==='theme';
+        function load(m){
+          const id=session.folioOwner,key=RoomOwner.valid(id)?'moabom.appearance.v1.'+id:null;
+          if(m.look?.key===key&&!m.entering)return;
+          let raw={};
+          try{raw=key?JSON.parse(GM_getValue(key,'{}')):session.tempLook}catch{}
+          if(!raw||typeof raw!=='object')raw={};
+          m.look={key,offered:raw.offered===true,mode:raw.mode==='plain'?'plain':'theme',chosen:raw.chosen===true,still:raw.still===true,
+            play:Object.hasOwn(options,raw.play)?raw.play:'once',seen:Array.isArray(raw.seen)?raw.seen.filter(x=>typeof x==='string'):[]}
+        }
+        function save(m){
+          const {key,...state}=m.look;
+          if(!key){session.tempLook=state;return}
+          try{
+            const value=JSON.stringify(state);
+            Vault.save(key,value);
+            if(GM_getValue(key)!==value)throw Error()
+          }catch{
+            m.look.failed=true;
+            const note=document.createElement('div');note.className='notice';note.setAttribute('role','status');
+            note.textContent='보기 설정을 저장할 수 없어 이번에만 적용합니다.';
+            find('header').after(note)
+          }
+        }
+        function control(m){
+          if(!theme(m))return '';
+          return '<button class=looks data-a=looks aria-expanded=false aria-label="보기 방식과 연출">'+icon(active(m)?theme(m).icon:'book')+'보기'+icon('down')+'</button>'
+        }
+        function dismiss(focus=false){
+          const node=find('.look-menu');
+          if(!node)return false;
+          node.remove();
+          const b=find('.looks');b?.setAttribute('aria-expanded','false');
+          if(focus)b?.focus({preventScroll:true});
+          return true
+        }
+        function menu(m){
+          if(dismiss(true))return;
+          const s=m.look,el=document.createElement('div');
+          el.className='look-menu scroll';el.setAttribute('role','group');el.setAttribute('aria-label','보기 방식과 연출');
+          const pick=(id,t,k)=>'<button data-a="mode:'+id+'" aria-pressed="'+(id===s.mode)+'">'+icon(k)+t+'</button>';
+          el.innerHTML='<div class=row><strong class=grow>보기 방식</strong>'+I('looks','보기 설정 닫기','x')+'</div>'+
+            '<div class=looks-choice>'+pick('theme','테마 보기',theme(m).icon)+pick('plain','기본 독서보기','book')+'</div>'+
+            '<label class=row>첫 화면 연출<select aria-label="첫 화면 연출" id=playback>'+Object.entries(options).map(([v,t])=>
+              '<option value="'+v+'"'+(s.play===v?' selected':'')+'>'+t+'</option>').join('')+'</select></label>'+
+            '<label class=row><input type=checkbox id=still '+(s.still?'checked':'')+'>모든 움직임 끄기</label>'+
+            (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'<small>기기의 동작 감소 설정을 따르고 있어요.</small>':'')+
+            (!s.key?'<small>계정 미확인으로 이 방을 사용하는 동안만 기억해요.</small>':'')+
+            (active(m)?B('again','첫 화면 다시 보기','refresh','tint',false,quiet(m)):'');
+          box.append(el);find('.looks').setAttribute('aria-expanded','true');
+          el.querySelector('[aria-pressed=true]').focus({preventScroll:true})
+        }
+        function change(m,b){
+          if(!b.closest('.look-menu'))return false;
+          if(b.id==='playback'&&Object.hasOwn(options,b.value))m.look.play=b.value;
+          if(b.id==='still'){
+            m.look.still=b.checked;
+            box.classList.toggle('still',quiet(m));
+            const replay=find('[data-a=again]');if(replay)replay.disabled=quiet(m)
+          }
+          save(m);return true
+        }
+        function run(m,force=false){
+          const t=theme(m),s=m.look;
+          if(find('.opening')||!active(m)||quiet(m)||!force&&(s.play==='never'||s.play==='once'&&s.seen.includes(m.group)))return;
+          t.opening();
+          if(!s.seen.includes(m.group)){s.seen.push(m.group);save(m)}
+        }
+        function stop(){
+          const node=find('.opening');
+          if(!node)return false;
+          node.remove();return true
+        }
+        function start(m){
+          const t=theme(m);
+          if(!t)return;
+          box.classList.add('has-look');
+          if(active(m)){
+            box.classList.add(t.id);
+            box.classList.toggle('still',quiet(m));
+            t.decorate(m);
+            if(m.entering)run(m)
+          }
+          if(m.entering)m.offer=!m.look.chosen&&!m.look.offered;
+          if(m.offer&&!m.look.chosen&&find('.tools')){
+            if(!m.look.offered){m.look.offered=true;save(m)}
+            const tip=document.createElement('div');
+            tip.className='look-tip';
+            tip.setAttribute('role','group');tip.setAttribute('aria-label','보기 방식 선택');
+            tip.innerHTML=B('mode:theme','테마 보기',t.icon)+B('mode:plain','기본 독서보기','book');
+            find('.tools').append(tip)
+          }
+          m.entering=false
+        }
+        function choose(m,v){
+          const article=find('article'),list=find('.items');
+          // Preserve the first visible file, even if the two lists have different row heights.
+          const top=list?.getBoundingClientRect().top;
+          const row=list?.offsetWidth&&Array.from(list.querySelectorAll('.item')).find(b=>b.getBoundingClientRect().bottom>top);
+          const gap=row&&row.getBoundingClientRect().top-top;
+          const expanded=article?.querySelector('details')?.open;
+          if(article)position(m,article);
+          const switched=m.look.mode!==v;
+          m.look.mode=v;m.look.chosen=true;
+          show();save(m);
+          if(expanded){
+            const el=find('article');el.querySelector('details').open=true;
+            if(el.mbView)restoreLine(m,el,positionKey(m))
+          }
+          if(row){
+            const l=find('.items'),r=l.querySelector('[data-a="'+row.dataset.a+'"]');
+            if(r)l.scrollTop+=r.getBoundingClientRect().top-l.getBoundingClientRect().top-gap;
+            m.scroll=l.scrollTop
+          }
+          find('.looks')?.focus({preventScroll:true});
+          if(switched&&active(m))run(m)
+        }
+        function act(m,k,v){
+          if(!theme(m))return false;
+          stop();
+          if(k==='looks')menu(m);
+          else if(k==='again'){dismiss(true);run(m,true)}
+          else if(k==='mode'&&['theme','plain'].includes(v))choose(m,v);
+          else if(k!=='skipBoot'){dismiss();return false}
+          return true
+        }
+        function react(m){
+          if(!active(m)||quiet(m))return;
+          find('.reader')?.classList.add('just-opened');
+          find('.item.current')?.classList.add('just-picked')
+        }
+
+        // Pixel illustrations use no external fonts, images or active links.
+        const heart='<svg class=pixel viewBox="0 0 13 12" aria-hidden=true><path fill="currentColor" d="M1 1h4v1h1v1h1V2h1V1h4v1h1v4h-1v1h-1v1h-1v1H9v1H8v1H7v1H6v-1H5v-1H4V9H3V8H2V7H1V6H0V2h1Z"/><path fill="#ffbcd9" d="M2 2h3v1h1v1h1V3h1V2h3v1h1v3h-1v1h-1v1H9v1H8v1H7v1H6v-1H5V9H4V8H3V7H2V6H1V3h1Z"/><path fill="white" d="M2 3h2v1H3v1H2Z"/></svg>';
+        const machine='<svg class=machine aria-hidden=true viewBox="0 0 48 44"><path fill="#c4bef6" stroke="#514d8a" stroke-width="2" d="M6 2h36v2h2v25h-2v2H29v4h9v2h3v4H7v-4h3v-2h9v-4H6v-2H4V4h2Z"/><path fill="#fff" d="M6 4h36v2H8v21H6zM10 36h28v2H10z"/><path fill="#99e9f5" stroke="#514d8a" stroke-width="2" d="M10 8h28v17H10z"/><path fill="#fff" d="M12 10h9l-9 9z"/><path fill="#514d8a" d="M18 14h2v4h-2zM28 14h2v4h-2zM21 18h2v2h2v-2h2v2h-2v1h-2v-1h-2zM34 27h5v2h-5z"/></svg>';
+        function desktop(m){
+          const tools=find('.tools'),reader=find('.reader');
+          if(tools){
+            const row=tools.firstElementChild,h=row.querySelector('h2'),count=h.querySelector('small');
+            h.firstChild.textContent='내 컴퓨터 ';
+            row.classList.add('pc-bar');row.insertAdjacentHTML('afterbegin',machine);
+            h.after(count);
+            tools.querySelector('[data-a=refresh]').className='';
+            tools.querySelector('.search').insertAdjacentHTML('beforebegin','<div class=pc-path>'+icon('pc')+' 파일 탐색기 <span>›</span> PC</div>');
+            for(const item of box.querySelectorAll('.item')){
+              item.insertAdjacentHTML('afterbegin','<i class=folder aria-hidden=true></i>');
+              const label=item.querySelector('b'),x=m.items[+item.dataset.a.split(':')[1]];
+              if(x.fallback&&label.textContent!==x.fallback)item.querySelector('small').append(' '+x.fallback)
+            }
+          }
+          if(reader){
+            const bar=document.createElement('div');
+            bar.className='pc-bar row';
+            bar.innerHTML=heart+heart+'<span class="cut grow"></span><span aria-hidden=true>✧</span>'+heart;
+            const r=m.items.find(x=>x.q===m.q);
+            bar.querySelector('.cut').textContent=r.fallback||'기록 보기';
+            if(r.fallback===title(r)&&!m.query?.trim())find('.title h1').classList.add('pc-duplicate');
+            reader.prepend(bar);
+            const over=find('.over');
+            if(over)over.hidden=true
+          }
+        }
+        function boot(){
+          const el=document.createElement('div');
+          el.className='opening';
+          el.innerHTML='<div class=pc-boot><div class="pc-bar row">'+heart+heart+' 내 컴퓨터</div>'+
+            '<div class=boot-body>'+machine+'<div class=grow>Starting up . . .<i></i></div></div></div>'+B('skipBoot','건너뛰기');
+          box.append(el);
+          el.onanimationend=e=>{if(e.target===el)el.remove()};
+          setTimeout(()=>el.remove(),2100)
+        }
+        return {theme,load,control,start,act,change,dismiss,stop,react}
+      })();
+
+
       // Plans are keyed by the same immutable body result as the detail cache.
       const plans=new WeakMap();
       function typeset(m,row,root,hits=[]){
@@ -15526,17 +15828,20 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         show()
       }
       function hide(){
-        pauseWork();
+        appearance.stop();appearance.dismiss();pauseWork();
         layer.inert=true;layer.style.display='none';app.inert=false;app.style.removeProperty('display')
       }
-      function leave(){hide();box.replaceChildren()}
+      // Keep a playing opening outside the replaceable record surface.
+      const surface=document.createElement('div');
+      surface.style.display='contents';box.append(surface);
+      function leave(){hide();surface.replaceChildren()}
       const name=key=>defs().find(t=>t.id===key)?.label||'모음집';
       function header(m){
         const back=m.page==='list'?(m.q&&layer.clientWidth<=800?B('list','목록','prev','back'):B('home','홈','home','back')):
           ['audit','preview','manage','edit','setup'].includes(m.page)&&session.book||m.page==='preview'?B('return','뒤로','prev','back'):
           logo+'<span class=name>모아봄</span>';
         return '<header>'+back+'<span class="room cut">'+esc(document.title||'현재 채팅방')+'</span><span class=grow></span>'+
-          (m.page==='list'&&m.q?(layer.clientWidth>800?B('fold',m.fold?'목록 펼치기':'목록 접기'):'')+B('font','가가','','accent'):'')+I('prefs','전체 설정','gear')+I('close','닫기','x','exit')+'</header>'
+          appearance.control(m)+(m.page==='list'&&m.q?(layer.clientWidth>800?B('fold',m.fold?'목록 펼치기':'목록 접기'):'')+B('font','가가','','accent'):'')+I('prefs','전체 설정','gear')+I('close','닫기','x','exit')+'</header>'
       }
       function intro(content){
         return '<main><div class=arrival><div class=tag>'+icon('book')+'모아봄</div><h1>다시 읽고 싶은 기록을<br>모아 보세요</h1><p>이 채팅방에서 사용한 단축어를 고르면 답변을 모음집별로 정리해 드려요.<br>기록은 이 브라우저에 저장돼요.</p>'+sea+'</div><section>'+content+'</section></main>'
@@ -15802,14 +16107,18 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         pauseWork();
         if(m.page==='audit'&&!unlocked)m.page='list';
         const p=m.page;
+        if(appearance.theme(m))appearance.load(m);
         const progressView='<div class=progress>'+logo+'<h2>'+(p==='scan'?'사용한 단축어를 찾고 있어요':p==='auto'?'저장한 기록을 여는 중':'기록을 모으는 중')+'</h2><p role=status id=live></p>'+B('halt','중단')+(!s.book?B('manual','일기 직접 설정','book'):'')+'</div>';
         const html=({home,audit,setup,preview,manage,edit,list:libraryPage})[p]?.(m)||
           (p==='fail'?'<div class=progress><h2>기록 확인이 필요해요</h2><p>'+esc(s.error||m.error||'저장된 기록은 유지됩니다.')+'</p>'+B('full','다시 조회','refresh')+(s.book?B('home','홈'):'')+'</div>':progressView);
-        box.innerHTML=header(m)+(m.error&&p!=='fail'?'<div role=status class=notice>'+esc(m.error)+'</div>':'')+html;
+        appearance.dismiss();
+        if(!appearance.theme(m))appearance.stop();
+        surface.innerHTML=header(m)+(m.error&&p!=='fail'?'<div role=status class=notice>'+esc(m.error)+'</div>':'')+html;
         const z=st.style,small=layer.clientWidth<=800;
         box.className=z.paper===3?'dark':'';
         for(const [k,v] of Object.entries({font:z.font?'Batang,serif':'inherit',size:z.size+'px',pad:(small?4+z.pad*4:10+z.pad*6)+'px',lh:1.3+.13*z.lh,gap:(z.gap-1)*.32+'em',paper:['#ffffff','#f2efff','#eaf5ff','#202233'][z.paper]}))box.style.setProperty('--'+k,v);
         m.width=layer.clientWidth;m.height=layer.clientHeight;
+        appearance.start(m);
         if(p==='audit')formattedReview(m);
         const article=find('article');
         if(article){
@@ -15852,7 +16161,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         view.pageWidth=page.getBoundingClientRect().width;
         const style=getComputedStyle(page.querySelector('.prose'));
         view.breaks=style.wordBreak;
-        view.sizeKey=JSON.stringify([view.pageWidth,style.fontSize,style.fontFamily,style.lineHeight,style.wordBreak,
+        view.sizeKey=JSON.stringify([box.className,view.pageWidth,style.fontSize,style.fontFamily,style.lineHeight,style.wordBreak,
           style.getPropertyValue('--gap'),style.getPropertyValue('--pad'),!!page.querySelector('details[open]')])
       }
       // A scroll and a resize can be delivered in either order. If the user
@@ -15912,6 +16221,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       function open(id,paint=true){
         const m=ctx();
         if(id==='diary'&&!rows().some(r=>!r.diary&&!r.hidden&&r.links.includes(id))){m.page='diary';if(paint)draw();return}
+        m.entering=true;
         const place=data().places.find(p=>p.group===id);
         if(m.group===id)m.page='list';
         else Object.assign(m,{page:'list',group:id,query:'',fold:false,q:place?.q||null,lastQ:null,scroll:0,raw:false});
@@ -15943,6 +16253,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }
       function back(){
         const m=ctx();
+        if(appearance.dismiss(true)||appearance.stop())return;
         if(m.page==='audit')return go('list');
         if(m.page==='preview')return go('setup');
         if(session.book&&m.page==='setup'&&m.setupFrom)return resume(m.setupFrom);
@@ -15975,6 +16286,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         m.scroll=find('.items')?.scrollTop??m.scroll;
         m.scrollSetup=find('.setup')?.scrollTop??m.scrollSetup;
         m.others=find('#others')?.open??m.others;
+        if(appearance.act(m,k,v))return;
         if(k==='close')return closeReader();
         if(k==='manual'&&!s.book&&!run){fillFirst(s);return go('diary')}
         if(k==='halt'){(s.startup?.scan||run)?.ac.abort();return}
@@ -16007,6 +16319,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           if(!m.items[index])return;
           if(m.q!==m.items[index].q&&m.currentMatch!==JSON.stringify([m.group,m.items[index].q,false])){m.jump=true;m.hitAt=null}
           go('list',{q:m.items[index].q,raw:false});
+          appearance.react(m);
           if(m.q)rememberPlace();return
         }
         if(k==='native'){offscreen();return go('diary')}
@@ -16018,6 +16331,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         if(k==='fold'){
           offscreen();m.fold=!m.fold;
           find('main').classList.toggle('mb-fold',m.fold);
+          find('[data-a=fold]').textContent=m.fold?'목록 펼치기':'목록 접기';
           restoreLine(m,find('article'),positionKey(m));return
         }
         if(k==='match'){
@@ -16081,6 +16395,9 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
       }
       function invoke(cmd){click(cmd).catch(()=>{if(st?.multi){ctx().error='저장 실패 · 다른 탭에서 변경했다면 다시 열어 주세요.';show()}})}
+      box.onpointerdown=e=>{
+        if(!e.target.closest('.look-menu,.looks'))appearance.dismiss()
+      };
       box.onclick=e=>{const b=e.target.closest('button[data-a]');if(b&&!b.disabled)invoke(b.dataset.a)};
       box.onsubmit=e=>{e.preventDefault();invoke('new')};
       box.oninput=e=>{
@@ -16103,6 +16420,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       };
       box.onchange=e=>{
         const b=e.target,d=b.dataset;
+        if(appearance.change(ctx(),b))return;
         if(!ctx().choices)return;
         const y=ctx().choices[d.on??d.local??d.type];
         if(!y)return;
