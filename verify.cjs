@@ -454,6 +454,75 @@ async function checkArchive(){
    return {rooms:[{id,book,catalog,edits,picks:[]}],settings:{[key]:{schema:1,common:['/일기'],rooms:{},preferences:{}}}};
  }
  const a=await fixture([1,2]),b=await fixture([3,1]);
+ // A conversation gap must not silently remove a legacy indexed diary.
+ {
+   const local=await fixture([1,2]),room=local.rooms[0],{book,catalog}=room;
+   room.edits.d1={title:'저장 제목',favorite:true,author:'봄'};
+   room.edits.d2={excluded:true};
+   room.position={uid:'d1',id:'q1',sourceId:'r1',fraction:.4};
+   const next=structuredClone(book);
+   next.folio=Folio.blank();
+   next.entries[0].state='deleted';
+   const second=next.entries[1];
+   second.lastResponse=second.response;second.response=null;second.method='';
+   const lost=structuredClone(next);
+   Folio.protect(book,next,{d:{},seen:new Map([['q2',{}]])});
+   assert.deepEqual(next.entries,book.entries);
+   assert.deepEqual(next.folio.missing,['q1','q2']);
+   const again=structuredClone(next);
+   Folio.protect(next,again,{d:{partial:true},cut:7,seen:new Map()});
+   assert.deepEqual(again.folio.missing,next.folio.missing);
+   const seen=new Map(['q1','r1','q2','r2'].map(k=>[k,{raw:{}}]));
+   Folio.protect(next,again,{d:{},seen});
+   assert(!again.folio.missing);
+   seen.get('r1').raw.isDeleted=true;
+   Folio.protect(next,again,{d:{},seen});
+   assert.deepEqual(again.folio.missing,['q1']);
+   const damaged=structuredClone(lost);
+   damaged.entries[0].response.text='다른 글';
+   damaged.entries[1].firstOptions=[second.lastResponse];
+   Folio.recover({book:damaged,catalog});
+   assert.equal(damaged.entries[0].state,'deleted');
+   assert.equal(damaged.entries[1].response,null);
+   room.book=lost;
+   const checked=await Archive.decode(await Archive.encode(local));
+   const fresh=await Archive.plan({...local,rooms:[]},checked.body.data,checked);
+   const saved=fresh.updates[0];
+   assert.deepEqual(saved.book.entries.map(e=>e.response.id),['r1','r2']);
+   assert.deepEqual(saved.edits,room.edits);
+   assert.deepEqual(saved.position,room.position);
+   assert.equal(saved.edits.d2.excluded,true);
+   assert.equal(room.book.entries[0].state,'deleted');
+   const healthy=await fixture([1]);
+   const union=await Archive.plan(healthy,{...local,rooms:[saved]});
+   assert.deepEqual(union.updates[0].book.folio.missing,['q2']);
+   assert.equal(union.updates[0].book.entries.length,2);
+   const merged=await Archive.plan(local,{...local,rooms:[saved]});
+   assert.equal(merged.stats.held,0);
+   assert.equal(merged.updates[0].book.entries.length,2);
+   assert.equal((await Archive.plan({...local,rooms:merged.updates},local)).updates.length,0);
+ }
+ {
+   const {body,preview,section,labels}=Folio.presentation;
+   const original='[//]: # (주석 (중첩))\n<!-- 숨김 -->\n[AI: 출력 금지]\n```md\n![](https://example.invalid/p.jpg)\n# **호수**\n```';
+   const parts=[{text:original},{text:'산책'}];
+   assert.equal(preview(parts),'호수 산책');
+   assert(body(original).includes('**호수**')&&!body(original).includes('숨김'));
+   assert.equal(parts[0].text,original);
+   for(const literal of ['[//]: # (닫히지 않음','[//]: # (첫째) 더 읽기 (끝)','[상태창]','<!-- 열린 글','출력하지 말라고 말했다.'])
+     assert.equal(body(literal),literal);
+   const command={name:'/스킵',review:true,rows:[{hint:{target:'general'}}]};
+   assert.equal(section(command),3);
+   assert.equal(section({...command,name:'/이어서'}),3);
+   assert.equal(section({...command,name:'회상'}),2);
+   assert.equal(section({...command,pref:{on:false}}),0);
+   assert.equal(section({...command,review:false}),1);
+   const f={index:[],records:['첫','둘'].map(q=>({q,input:'/산책'}))};
+   assert.equal(labels(f).get('둘'),'산책 02');
+   f.records[0].hidden=true;f.records[0].title='변경';
+   f.records.push({q:'셋',input:'/산책'});
+   assert.equal(labels(f).get('둘'),'산책 02');
+ }
  // One physical response can be collected through either storage path.
  {
    const diaries=await fixture([1,2]),general=await fixture([]);

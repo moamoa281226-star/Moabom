@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.8.0
+// @version      0.8.1
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.8.0', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.8.1', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -7868,7 +7868,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.8.0',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.8.1',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8500,21 +8500,60 @@ function parse(field,known){
       const entries=new Map(book.entries.map(e=>[e.request.id,e]));
       return [...f.records,...f.refs.map(r=>materialize(entries.get(r.q),r))]
     }
-    // If the underlying conversation changes, never rebind a saved whole response to another answer.
+    // 'deleted' meant absent from the conversation, not a user deletion.
+    // Only use the exact indexed version. Visibility still goes through the
+    // current commands and individual exclusions. Do not resolve an open pick.
+    function recover({book,catalog}){
+      if(!book||!catalog?.groups)return;
+      const missing=new Set(book.folio?.missing);
+      let changed=false;
+      for(const [i,e] of book.entries.entries()){
+        if(e.state==='excluded'||e.link?.provisional||!e.response&&e.firstOptions?.length)continue;
+        if(e.response&&e.state!=='deleted')continue;
+        if(!e.response&&!e.lastResponse)continue;
+        const saved={...e,state:'active',response:e.response||e.lastResponse,link:e.response?e.link:e.lastLink};
+        const group=catalog.groups[responseKey(saved)];
+        if(!group?.rows.length||saved.link?.provisional)continue;
+        if(!e.response){
+          // An orphan loses its pairing method and may have been renumbered.
+          // Accept a reconstruction only when the complete stored signature agrees.
+          const candidates=[e.request.number,saved.response.number-1];
+          const methods=[e.method,'직접 참조','같은 묶음·턴','인접 순서 추정','대화 경로','직접 선택'];
+          const match=candidates.flatMap(number=>methods.map(method=>({...saved,method,request:{...e.request,number}})))
+            .find(v=>descriptor(v,group.command)===group.sign);
+          if(!match)continue;
+          Object.assign(saved,match,{reason:''})
+        }
+        if(!restored(readingUnits(saved,group.command)[0],group))continue;
+        if(!e.response){delete saved.lastResponse;delete saved.lastLink}
+        book.entries[i]=saved;
+        missing.add(e.request.id);changed=true;
+      }
+      if(changed){
+        (book.folio??=blank()).missing=[...missing];
+        Object.assign(book,savedCounts(book.entries))
+      }
+    }
+    // Keep the indexed response when the live conversation has a gap.
     function protect(old,next,current){
       const f=next.folio;
-      if(!old||!f.refs?.length&&!f.diaries.length)return;
+      if(!old)return;
       const prior=new Map(old.entries.map(e=>[e.request.id,e]));
-      const refs=new Map((f.refs||[]).map(r=>[r.q,r])),approved=new Map(f.diaries);
+      const refs=new Map((f.refs||[]).map(r=>[r.q,r])),approved=new Set(f.diaries.map(([q])=>q));
       const status=new Map(f.index.map(x=>[x.q,x.status])),missing=[];
       for(const [i,e] of next.entries.entries()){
         const q=e.request.id,r=refs.get(q),prev=prior.get(q);
-        if(!prev?.response||prev.state!=='active'||!r&&!approved.has(q))continue;
-        if(current.d.partial&&e.request.number<current.cut){
+        if(!prev?.response||prev.link?.provisional||prev.state==='deleted')continue;
+        if(current.d.partial&&(e===prev||e.request.number<current.cut)){
           if(f.missing?.includes(q))missing.push(q);
           continue
         }
-        const absent=e.state==='deleted'||!e.response||status.get(q)==='deleted';
+        const gone=id=>!current.seen.has(id)||dead(current.seen.get(id))||incomplete(current.seen.get(id));
+        const unpaired=!e.response&&(r||approved.has(q)||!e.firstOptions?.length||gone(prev.response.id));
+        const lostPart=e.response?.id===prev.response.id&&prev.link?.parts?.some(p=>
+          (!current.d.partial||p.number>=current.cut)&&gone(p.id));
+        const absent=e.state==='deleted'||status.get(q)==='deleted'||status.get(q)==='partial'||
+          gone(q)||unpaired||lostPart||e.response&&gone(e.response.id);
         const source=r&&materialize(prev,r),candidate=r&&materialize(e,r);
         if(absent||r&&(!source||!candidate||!matches(e,source)||source.input!==candidate.input)){
           next.entries[i]=prev;missing.push(q);
@@ -8618,8 +8657,58 @@ function parse(field,known){
       compact(room,stats,localGeneral)
     }
 
-    return {types,blank,shared,read,write,prefix,ownerOf,shareable,scan,groups,project,classifyDiary,update,checkData,
-      mergeShared,mergeRoom,recordCount,compact,originals,materialize,protect,matches,parse,known,classify,detectorR2};
+    // Only presentational. Never feed these strings back into analysis, search or storage.
+    const presentation=(()=>{
+      function body(text){
+        return text.replace(/<!--[\s\S]*?-->/g,'').split(/\r?\n/).filter(line=>{
+          const s=line.trim();
+          if(/^\[\/\/\]:\s*#\s*\([^\r\n]*\)$/.test(s)){
+            let depth=0;
+            for(let i=s.indexOf('(');i<s.length;i++){
+              if(s[i]==='(')depth++;
+              if(s[i]===')'&&!--depth)return i!==s.length-1
+            }
+          }
+          return !/^\[(?:AI|OOC)\s*[:：]\s*(?:이\s*(?:주석|지시문)은?\s*)?(?:출력\s*금지|출력하지\s*(?:말\s*것|마세요|않음))[.!]?\]$/i.test(s)
+        }).join('\n').replace(/^(?:[ \t]*\n)+/,'')
+      }
+      function preview(parts){
+        const out=[];
+        for(const p of parts)for(const line of body(p.text).split('\n')){
+          if(/^\s*(?:```|~~~)/.test(line))continue;
+          const clean=line.replace(/<img\b[^>]*>/gi,' ').replace(/!\[[^\[\]\n]*\]\([^)\n]*\)/g,' ')
+            .replace(/\[([^\[\]]+)\]\(https?:\/\/[^)]+\)/gi,'$1')
+            .replace(/https?:\/\/\S+/gi,' ').replace(/^\s*(?:#{1,6}\s+|>+\s*|[-+]\s+)/,'')
+            .replace(/[*`]|__|~~/g,'').replace(/\s+/g,' ').trim();
+          if(!clean||/^[\s|:=_~─━-]+$/.test(clean))continue;
+          out.push(clean);
+          if(out.join(' ').length>=90)return Array.from(out.join(' ')).slice(0,90).join('')
+        }
+        return out.join(' ')||'원문에서 확인하세요'
+      }
+      function labels(f){
+        const labels=new Map(),counts=new Map(),index=new Map(f.index.map(x=>[x.q,x]));
+        // Saved order includes excluded and renamed records, independent of sort or search.
+        for(const r of [...f.records,...(f.refs||[])]){
+          const label=r.input?.match(/\(shortcut:[^:()]+:\/?([^()]+)\)/i)?.[1]||index.get(r.q)?.hits[0]?.name||
+            r.input?.trim().match(/^\/([^\s/]{1,60})(?:\s|$)/)?.[1]||'기록';
+          const n=(counts.get(label)||0)+1;
+          counts.set(label,n);labels.set(r.q,label+' '+String(n).padStart(2,'0'))
+        }
+        return labels
+      }
+      function section(y){
+        if(y.pref||y.diary||y.collected)return 0;
+        if(!y.review)return 1;
+        const name=norm(y.name).replace(/\s+/g,'');
+        const command=/^(?:스킵|skip|이어서|이어쓰기|계속|계속진행|다음턴|장면전환|시간경과|진행|자동진행|[13]인칭(?:시점)?|(?:RP|서술|묘사|문체)(?:지침|규칙|명령)|(?:AI|OOC)?(?:오류수정|오류교정|오류점검|설정점검|설정확인|상태점검|점검))$/i.test(name);
+        return command&&!y.rows.some(x=>x.hint.exist==='있음 추정'&&x.hint.target!=='general')?3:2
+      }
+      return {body,preview,labels,section}
+    })();
+
+    return {presentation,types,blank,shared,read,write,prefix,ownerOf,shareable,scan,groups,project,classifyDiary,update,checkData,
+      mergeShared,mergeRoom,recordCount,compact,originals,materialize,recover,protect,matches,parse,known,classify,detectorR2};
   })();
 
 
@@ -8852,7 +8941,7 @@ function parse(field,known){
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.8.0',minReader:'0.8.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.8.1',minReader:'0.8.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -9062,7 +9151,9 @@ function parse(field,known){
       if(serial!==dest.version&&serial)dest.version=serial;
     }
     function mergeRoom(a,b,stats){
-      const before=json(a),entries=new Map(a.book.entries.map(e=>[e.request.id,e]));
+      const before=json(a);
+      Folio.recover(a);
+      const entries=new Map(a.book.entries.map(e=>[e.request.id,e]));
       const owner=new Map(),map=new Map(),picks=new Map(a.picks),accepted=new Set(),fresh=[];
       const localGeneral=new Map(Folio.originals(a.book).map(r=>[r.q,r]));
       const c=a.catalog,d=b.catalog,priorSerial=c.serial,partial=new Set();
@@ -9158,6 +9249,11 @@ function parse(field,known){
         if(book.authorEvidence)book.authorEvidence.end=book.count;
       }
       Folio.mergeRoom(a,b,stats,map,accepted,localGeneral);
+      // A backup's warning applies to its imported copies, not to verified local originals.
+      if(fresh.length&&b.book.folio?.missing?.length){
+        const gaps=new Set(b.book.folio.missing),f=a.book.folio;
+        for(const e of fresh)if(gaps.has(e.request.id))(f.missing??=[]).push(e.request.id)
+      }
       if(json(a)!==before){
         a.book.revision++;
         a.edits.version=(a.edits.version||0)+1;
@@ -9172,11 +9268,13 @@ function parse(field,known){
       const index=new Map(local.rooms.map(r=>[r.id,r])),updates=[];
       const settings=copy(local.settings);
       mergeSettings(settings,incoming.settings,stats,new Set(incoming.rooms.filter(r=>!index.has(r.id)).map(r=>r.id)));
-      for(const foreign of incoming.rooms){
+      for(const room of incoming.rooms){
+        const foreign=copy(room);
+        Folio.recover(foreign);
         const current=index.get(foreign.id);
         if(!current){
           stats.newRooms++;
-          const restored=copy(foreign);
+          const restored=foreign;
           Folio.compact(restored,stats);
           stats.records+=Folio.recordCount(restored);
           stats.added+=summary({rooms:[foreign],settings}).diaries;
@@ -12429,6 +12527,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
         if(book.partial)Object.assign(book,counts);
         if(book.partial&&!book.lastQuery)book.legacyRange=true;
       }
+      Folio.recover({book,catalog});
       s.folioOwner=Folio.ownerOf(book);
       s.common=await Folio.read(s.folioOwner);
       if(book?.folio)s.pendingRecords=Folio.groups(book.folio,s.common,book).filter(y=>!y.pref&&!y.diary).length;
@@ -13479,7 +13578,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.8.0',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.8.1',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -14043,7 +14142,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.8.0',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.8.1',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -14097,6 +14196,19 @@ file:'<rect x="19" y="14" width="52" height="59" rx="5" fill="#8bafe0" transform
 function artOf(c){return '<svg class=art viewBox="0 0 100 80" aria-hidden=true>'+objects[c.pic]+'</svg>'}
 paths.mail='M2 4h20v16H2zM2 5l10 8L22 5';
 sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"Malgun Gothic\",sans-serif;letter-spacing:-.025em;color:#25293e}\nbutton,input,select{font:inherit;letter-spacing:inherit;color:inherit;min-width:0}button,select{cursor:pointer;touch-action:manipulation}button{background:none;border:none;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;padding:0 13px;min-width:46px;font-weight:600;flex-shrink:0}button:not(:disabled):hover{color:var(--v,#5b43b4);background-color:var(--pale,#eeecff)}button:disabled{opacity:.35;cursor:default}:focus-visible{outline:3px solid #9587ec;outline-offset:-2px}\nsvg{height:20px;width:20px;vertical-align:middle;flex:none}h1,h2,h3,p{margin:0}h1{font-size:28px;letter-spacing:-.055em;line-height:1.4}h2{font-size:21px;line-height:1.4}h3{font-size:16px}small,.sub{color:var(--mut);font-size:14px;font-weight:400}.row,header,footer,nav{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.cut{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#app{--bg:#fff;--ink:#25293e;--mut:#646a82;--line:#e7e8f1;--v:#6049bb;--pale:#f0eeff;--soft:#f7f8fd;--paper:#fff;--read:#25283b;--shade:#565d78;--cta:#6851c8;--on:#fff;--dim:#9197b5;position:relative;display:flex;flex-direction:column;flex:1;min-height:0;max-height:885px;width:min(1120px,100%);border-radius:24px;box-shadow:0 20px 70px #35387020;overflow:hidden;container-type:inline-size;color:var(--ink);background:var(--bg)}\n#app.compact{max-width:968px;max-height:707px}#app.phone{max-width:390px;max-height:844px}#app.dark{color-scheme:dark;--bg:#222437;--ink:#f4f4ff;--mut:#bcc1da;--line:#40435c;--v:#c2b5ff;--soft:#292c43;--pale:#3a3660;--read:#f1efff;--shade:#c4c8e1;--cta:#b8abff;--on:#25223f}\nheader{height:71px;flex:none;padding:0 24px 0 29px;border-bottom:1px solid var(--line);font-size:14px}header .name{font-weight:800;font-size:21px;letter-spacing:-1.3px}.brand{width:34px;height:34px}.room{margin-left:16px;padding-left:20px;border-left:1px solid var(--line);color:var(--mut)}header button{padding:0 10px}header .exit{margin-left:22px;color:var(--mut);position:relative;font-weight:500}header .exit:before{content:'';position:absolute;left:-16px;width:1px;height:20px;background:var(--line)}header .exit:hover{color:#a03d61;background:#ffeef1}.exit svg{width:18px}.primary,button.primary:hover:not(:disabled){background:var(--cta);color:var(--on);font-weight:700;padding:0 20px;min-height:50px}.primary:hover{filter:brightness(1.06)}.accent{color:var(--v)}.tint{background:var(--pale);color:var(--v)}.soft{background:var(--soft)}.smallOnly{display:none}.scroll,article{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#9396bf70 transparent;overflow-wrap:anywhere}main,section,aside{display:flex;flex:1;min-height:0;min-width:0}section,aside{flex-direction:column}\n.arrival{flex:0 0 39%;border-radius:21px;overflow:hidden;position:relative;isolation:isolate;margin:20px 0 20px 20px;padding:40px 29px;display:flex;flex-direction:column;background:linear-gradient(158deg,#f0ecff,#e3edff 50%,#c4d7ff);color:#292851}\n.arrival h1{font-size:clamp(26px,3.15cqw,32px);line-height:1.42;margin:15px 0}.arrival p{font-size:15px;color:#505578;line-height:1.8;word-break:keep-all}.arrival .tag{font-size:13px;font-weight:700;color:#6553b6;display:flex;align-items:center;gap:6px}.scenery{width:100%;height:46%;position:absolute;bottom:0;left:0;z-index:-1;mask-image:linear-gradient(transparent,#000 39%)}.arrival .scenery{height:min(53%,289px)}.arrival .tag svg{width:19px}\n.setup{padding:28px 40px 0;display:flex;flex-direction:column}.selecthead{margin:0 0 13px}.selecthead h2{margin-bottom:6px}.pick{display:flex;align-items:center;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.pick:last-child{border-bottom:0}.pick label{display:flex;align-items:center;gap:13px;font-size:16px;min-height:49px;flex:1;cursor:pointer;min-width:0}.pick small{font-size:13px}.pick input{width:21px;height:21px;flex:none;accent-color:#6a53c9;cursor:pointer;margin:0 1px}.pick select{width:130px;max-width:42%;height:46px;padding:0 11px;border-radius:11px;font-size:14px;border:1px solid var(--line);background-color:var(--bg)}.pick.off{color:var(--mut)}.pick.off select{opacity:.67}.legend{font-size:12px;color:var(--mut);justify-content:space-between;padding-right:47px;margin:6px 0 0}.go{padding:16px 40px 26px;flex:none}.go button{width:100%}.go .sub{font-size:13px;text-align:center;display:block;margin-top:10px}.go .sub:empty{display:none}.progress{min-height:0;margin:auto;width:min(400px,100%);padding:25px;text-align:center}.progress .brand{width:59px;height:59px;margin-bottom:15px}.progress h2{margin:10px 0}.track{height:8px;background:var(--pale);margin:22px 0 13px;border-radius:10px;overflow:hidden}.track i{display:block;height:100%;background:#8069e1;transition:width .3s;border-radius:10px}.progress .primary{margin-top:22px}\n.home{max-width:873px;width:100%;margin:0 auto;padding:clamp(22px,5vh,55px) 34px 28px}.home h1{font-size:26px}.home .heading{margin-bottom:23px}.home h1 small{font-size:15px;margin-left:10px;color:var(--mut);letter-spacing:0}.grid{display:grid;gap:16px;grid-template-columns:1fr 1fr}.art{width:58px;height:50px}.tile{min-width:0;display:flex;position:relative;justify-content:flex-start;gap:17px;padding:25px 22px;min-height:142px;background:var(--tone);border-radius:19px;text-align:left;color:#272941}.tile .art{width:91px;height:82px;filter:drop-shadow(0 6px 5px #3e45651a)}.tile strong{display:block;font-size:20px;line-height:1.4}.tile small{display:block;color:#575c79;font-size:15px;margin-top:6px}.tile>svg:last-child{color:#717793;width:17px}.tile:hover:not(:disabled){background:var(--tone);color:#3f327b;box-shadow:inset 0 0 0 2px #8174ca73}.dark .tile{background:color-mix(in srgb,var(--tone) 12%,var(--bg));color:var(--ink)}.dark .tile small,.dark .tile>svg:last-child{color:var(--mut)}.dark .tile:hover:not(:disabled){background:var(--pale);color:var(--ink)}.home .all{padding:0 16px}.home .edit{margin-top:16px;color:var(--mut)}.notice{color:var(--v);background:var(--pale);font-size:14px;border-radius:12px;padding:10px 14px;margin-bottom:15px}.breadcrumbs{font-size:14px;padding:0 20px;min-height:54px;flex:none;border-bottom:1px solid var(--line)}.breadcrumbs button{color:var(--v)}.breadcrumbs>svg{width:15px;color:var(--mut)}\naside{flex:0 0 330px;background:var(--soft);border-right:1px solid var(--line)}.tools{padding:18px 18px 10px}.tools small{font-size:13px}.tools .row:first-child{margin-bottom:12px}.search{background:var(--bg);border:1px solid var(--line);border-radius:13px;padding:0 12px;color:var(--mut)}.search input{width:100%;height:45px;border:0;background:none;outline:0;font-size:16px;color:var(--ink)}.search:focus-within{border-color:var(--v)}.items{padding:0 10px 24px;flex:1}.item{width:100%;text-align:left;padding:14px 13px;border-radius:15px;gap:5px;margin:2px 0;display:flex}.item small{display:block;font-size:13px}.item b{font-size:16px;margin:4px 0;display:block}.item svg{color:var(--mut);width:16px}.item .badge{color:var(--v);font-size:12px;margin-right:6px;font-weight:700}.current{background:var(--pale)}.current b{color:var(--v)}.empty{padding:40px 10px;text-align:center;color:var(--mut)}\n.reader{background:var(--paper);color:var(--read);position:relative}article{flex:1;scroll-padding:18px;overflow-anchor:none}.page{margin:auto;max-width:calc(625px + var(--pad)*2);padding:34px var(--pad) 45px}.title{margin-bottom:26px;position:relative;isolation:isolate}.title .over{font-size:13px;font-weight:700;color:var(--v);margin-bottom:11px}.title small{color:var(--shade)}.title h1{margin-bottom:10px;font-size:clamp(23px,2.55cqw,29px)}.diary .title{padding:16px 0}.diary h1{font-family:Batang,\"바탕\",serif}.sky{position:absolute;top:0;right:0;width:53%;height:100%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 85%);opacity:.72}.dark .sky{opacity:.18}.prose{font-size:var(--size);font-family:var(--font);line-height:var(--lh);word-break:keep-all;overflow-wrap:anywhere;letter-spacing:-.014em}.prose p{white-space:pre-wrap;margin-bottom:var(--gap)}.prose h3{font-size:.97em;margin:1.4em 0 .45em}.prose p:last-child{margin-bottom:0}mark{background:#ffe692;color:#352f41;border-radius:3px}\nfooter{justify-content:space-between;background:var(--paper);padding:5px 18px calc(5px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none;gap:4px;font-size:14px}footer small{font-variant-numeric:tabular-nums;color:var(--shade);font-size:13px;white-space:nowrap}footer .tohome{color:var(--v);background:var(--pale);margin-right:auto}footer button{min-height:48px}.up{position:absolute;right:12px;bottom:72px;background:var(--paper);border:1px solid var(--line);border-radius:50%;box-shadow:0 3px 13px #41436d16;padding:0}.up[hidden]{display:none}\n@container(max-width:800px){header{height:61px;padding:0 13px;gap:5px}header .exit{margin-left:18px}header .exit:before{left:-12px}header .room{padding-left:10px;margin-left:6px}.brand{width:29px;height:29px}header .name{font-size:18px}.arrival,.large{display:none}.smallOnly{display:flex}.setup{padding:18px 22px 0}.setup h1{font-size:23px;margin-bottom:6px}.setup .sub{display:block;font-size:14px;word-break:keep-all}.go{padding:12px 22px calc(17px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}.selecthead{margin-bottom:12px}.legend{margin-top:16px}.pick{padding-block:6px}.pick label{gap:10px}.home{padding:22px}.home .heading{margin-bottom:16px}.home h1{font-size:22px}.tile{padding:17px;gap:10px}.tile .art{width:68px;height:62px}.tile strong{font-size:17px}aside{flex:1;border:0}.tools{padding:16px}.items{padding:0 9px 25px}.item{padding:12px 13px}.item b{font-size:16px}.page{padding-block:21px 35px}.diary .title{padding-block:10px}.title{margin-bottom:20px}.title .over{margin-bottom:6px}.veil{align-items:flex-end}.panel{width:100%;border-radius:21px 21px 0 0}.live .panel{max-height:57%}.panel .head{padding:10px 17px 5px}.panel .scroll{padding:0 17px 6px}.panel .done{padding:8px 17px calc(10px + env(safe-area-inset-bottom))}.control{margin:4px 0}.control button{min-height:44px}footer{padding-inline:12px}.reader .up{display:none}.back{padding:0 7px;font-size:15px;color:var(--v);max-width:46%;gap:3px}.back svg{width:18px}.topname{font-size:13px;color:var(--mut)}}\n@container(max-width:560px){.grid{gap:11px}.tile{flex-direction:column;align-items:flex-start;padding:16px;gap:9px;min-height:148px}.tile .art{align-self:center;width:77px;height:65px}.tile>svg:last-child{position:absolute;right:11px;bottom:26px}.tile small{margin-top:1px;font-size:14px}.home{padding:18px 16px}.home .all{padding:0 11px;font-size:14px}.home h1 small{display:none}.home .edit{font-size:14px}.setup{padding:20px 17px 0}.go{padding-inline:17px}.pick select{width:113px}.legend{padding-right:30px}.pick label{font-size:15px}.pick small{font-size:12px}.topname,.hidePhone{display:none}header{padding-inline:10px}header button{padding:0 7px;gap:4px}header .room{font-size:12px;margin-left:4px;padding-left:8px}header .exit{margin-left:18px}header .exit:before{left:-12px}.back{font-size:14px}.search input{height:44px}footer button{padding:0 10px;gap:5px}.tools .row:first-child{margin-bottom:9px}.item .badge{font-size:12px}.prose{word-break:normal}.control .row{gap:4px}.panel .scroll{padding-inline:14px}.panel .head{padding-inline:14px}.panel .done{padding-inline:14px}}\n@container(max-width:358px){.pick label{gap:7px;flex-wrap:wrap}.pick small{margin-left:2px}.pick select{width:99px;padding-inline:4px}.legend{padding-right:19px}.pick{gap:3px}.control button{min-width:44px}.home{padding-inline:12px}.tile{padding:13px}.tile .art{width:68px}.control{font-size:13px}.control output{min-width:41px}.setup h1{font-size:21px}.setup{padding-inline:13px}.go{padding-inline:13px}footer{padding-inline:8px}footer button{padding-inline:6px}.room{display:none}.back{font-size:13px;padding-inline:2px}.back svg{width:16px}.header button{padding:0 5px}.settings svg{width:18px}.exit svg{display:none}.control .row{gap:3px}}\n@media(max-height:580px){.arrival{padding:18px 22px}.arrival h1{font-size:23px}.arrival .scenery{height:36%}.go{padding-block:8px}.lab{height:43px}.lab button{min-height:31px}}\n@media(prefers-reduced-motion:reduce){*{transition:none!important}}\n@container(max-width:800px){.selecthead .sub{display:none}.selecthead .smallOnly.sub{display:block}.legend{margin-top:5px}.setup h1{font-size:22px}}\n@container(max-width:358px){.setup h1{font-size:20px}.setup{padding-top:14px}.selecthead .smallOnly.sub{font-size:13px}.pick{padding-block:3px}.tile strong{font-size:16px}}\n@container(min-width:801px){footer{justify-content:flex-end}.setup{justify-content:safe center}}\n@media(max-height:475px){.arrival .scenery{display:none}.arrival p{font-size:13px}.arrival h1{margin:5px 0}.live .panel{max-height:94%}}\n#app{height:100%;max-height:none;width:100%;border-radius:0;box-shadow:none}\n[hidden]{display:none!important}.actions{flex-wrap:wrap;margin-block:12px}.fine{gap:6px}.fine button,.fine label{font-size:13px;min-height:44px;display:flex;align-items:center;gap:5px;padding-inline:6px}\n.pick b,.tile strong,.line{overflow-wrap:anywhere}.pick label{flex-wrap:wrap}.choice{border-bottom:1px solid var(--line)}\ninput[type=checkbox]{width:21px;height:21px;accent-color:var(--v)}\nselect{color:var(--ink)}.setup{flex:1}.setup>*{flex:none}.pick small{white-space:nowrap}.foot{padding:16px 0;font-size:14px;color:var(--mut)}\n.line,summary,.add{padding:12px 0;border-bottom:1px solid var(--line);min-height:50px;cursor:pointer}.line,.add{display:flex;align-items:center;gap:8px}\n.add input{flex:1;background:var(--soft);border:1px solid var(--line);padding:12px;border-radius:12px}\npre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;tab-size:4;user-select:text}\n.prose pre+pre{margin-top:var(--gap)}section>.actions{justify-content:center;margin:0;padding:0 8px;gap:4px}section>.actions button{font-size:13px;padding:0 8px}.aligned{font-family:monospace;letter-spacing:normal}.raw pre{font-family:monospace;white-space:pre;overflow:auto}\n.emblem{display:grid;place-items:center;width:73px;height:73px;border-radius:24px;background:#ffffff8c;color:#625ab1;flex:none}.emblem svg{width:38px;height:38px}\n@container(max-width:560px){.emblem{width:50px;height:50px}.emblem svg{width:27px;height:27px}.room{display:none}.heading{flex-wrap:wrap}.pick select{padding:0 5px}.tile strong{font-size:16px}.fine small{font-size:12px}.actions{gap:4px}.line{flex-wrap:wrap}.home{padding:16px}header{gap:2px}.fine{flex-wrap:wrap}.pick{gap:5px}}\n";
+      sheet.textContent+=`
+        .setup .guide,.home .guide{font-size:14px;line-height:1.65;margin:8px 0 14px;word-break:keep-all;overflow-wrap:anywhere}
+        .setup .group,.setup summary{font-size:15px;font-weight:700;padding:14px 0 6px;margin:0}
+        .setup summary,.reader summary{cursor:pointer}
+        .setup details{padding-bottom:8px}
+        .setup .fine{flex-wrap:wrap;gap:4px 8px}
+        .setup .fine label{white-space:nowrap}
+        .setup .fine button{padding:5px 6px}
+        .reader details{font-size:13px;margin:8px 0}
+        .reader footer{justify-content:center}
+        .reader .actions{flex-wrap:wrap}
+        .item b.cut{display:block}
+      `;
       const styles=new WeakMap();
       function partStyle(p){
         if(!styles.has(p)){
@@ -14122,7 +14234,8 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const f=data(),links=new Map(f.links.map(x=>[x.uid,x.links]));
         const diaries=st.rows.map(r=>({q:'d:'+r.uid,title:r.title,parts:[{text:r.body}],n:r.card.source.request.number,
           warning:f.missing?.includes(r.card.source.request.id),links:['diary',...(links.get(r.uid)||[])],diary:r}));
-        const all=[...diaries,...f.records];
+        const labels=Folio.presentation.labels(f);
+        const all=[...diaries,...f.records.map(r=>({...r,fallback:labels.get(r.q)}))];
         for(const ref of f.refs||[]){
           const e=session.book.entries.find(v=>v.request.id===ref.q);
           const pieces=session.catalog.groups[responseKey(e)]?.rows||[];
@@ -14137,13 +14250,12 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
             }
             source.links=links.get(uid)||[];source.uid=uid
           }
-          all.push({...source,ref:ref.q})
+          all.push({...source,ref:ref.q,fallback:labels.get(ref.q)})
         }
         return all.sort((a,b)=>a.n-b.n)
       }
       function title(r){
-        const h=data().index.find(x=>x.q===r.q)?.hits[0];
-        return r.title||((h?.name||'기록')+' · 요청 #'+r.n)
+        return r.title||r.fallback||'기록'
       }
       function visible(all,group='all'){
         return all.filter(r=>!r.hidden&&(group==='all'||r.links.includes(group)))
@@ -14158,12 +14270,12 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         show()
       }
       function hide(){
-        layer.style.display='none';app.style.removeProperty('display')
+        layer.inert=true;layer.style.display='none';app.inert=false;app.style.removeProperty('display')
       }
       function leave(){hide();box.replaceChildren()}
       const name=key=>defs().find(t=>t.id===key)?.label||'모음집';
       function header(m){
-        const back=m.page==='list'?(m.q?B('list','목록','prev','back'):B('home','홈','home','back')):
+        const back=m.page==='list'?(m.q&&layer.clientWidth<=800?B('list','목록','prev','back'):B('home','홈','home','back')):
           ['preview','manage','edit','setup'].includes(m.page)&&session.book||m.page==='preview'?B('return','뒤로','prev','back'):
           logo+'<span class=name>모아봄</span>';
         return '<header>'+back+'<span class="room cut">'+esc(document.title||'현재 채팅방')+'</span><span class=grow></span>'+
@@ -14173,26 +14285,36 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         return '<main><div class=arrival><div class=tag>'+icon('book')+'모아봄</div><h1>다시 읽고 싶은 기록을<br>모아 보세요</h1><p>이 채팅방에서 사용한 단축어를 고르면 답변을 모음집별로 정리해 드려요.<br>기록은 이 브라우저에 저장돼요.</p>'+sea+'</div><section>'+content+'</section></main>'
       }
       function setup(m){
-        const choices=m.choices||[],f=data();
+        const choices=m.choices||[],f=data(),sections=[[],[],[],[]];
+        choices.forEach((y,i)=>sections[Folio.presentation.section(y)].push(i));
+        const shared=choices.some(y=>Folio.shareable(y.key,session.folioOwner));
+        const mixed=shared&&choices.some(y=>!Folio.shareable(y.key,session.folioOwner));
         const options=(y)=>defs().map(t=>'<option value="'+esc(t.id)+'" '+(t.id===y.target?'selected':'')+'>'+esc(t.label)+'</option>').join('');
-        return intro('<div class="setup scroll"><div class=selecthead><h2>어떤 기록을 모을까요?</h2><p class=sub>추천을 확인하고 수집할 단축어를 선택하세요. 체크 해제는 앞으로의 수집에 적용돼요. 이미 모은 원문은 유지해요.</p></div>'+
+        return intro('<div class="setup scroll"><div class=selecthead><h2>어떤 기록을 모을까요?</h2><p class=guide>선택한 단축어에 AI가 답한 내용을 모아요. 체크를 풀어도 이미 모은 기록은 남아요.<br>'+(shared?'같은 계정으로 다른 방에서 같은 단축어를 쓰면 이 설정이 적용돼요. 여기서만 다르게 설정하려면 ‘이 방만’을 선택하세요.'+(mixed?' ‘이 방 전용’은 다른 방에 적용되지 않아요.':''):'이 설정은 지금 보고 있는 채팅방에만 적용돼요.')+(choices.some(y=>y.diary)?'<br>기존 일기의 표시 여부는 일기장 설정에서 바꿀 수 있어요.':'')+'</p></div>'+
           (session.book&&!f.full?'<p class=notice>이전 사용 내역은 일부만 확인했어요. '+B('full','전체 갱신','refresh')+'</p>':'')+
           '<div class="legend row"><span>단축어 · 요청 수</span><span>담을 모음집</span></div>'+
-          choices.map((y,i)=>{
+          sections.map((ids,j)=>{
+            if(!ids.length)return '';
+            const label=['수집 중 · 내 설정','추천 기록물','확인 필요','그 밖의 단축어'][j]+' · '+ids.length;
+            return (j===3?'<details id=others '+(m.others?'open':'')+'><summary>'+label+'</summary><p class=guide>이야기를 진행하거나 AI에게 지시할 때 쓴 단축어예요. 선택하면 일반 대화나 이야기 내용이 담긴 답변도 모아져요.</p>':'<h3 class=group>'+label+'</h3>')+ids.map(i=>{
+            const y=choices[i];
             const can=Folio.shareable(y.key,session.folioOwner),disabled=y.key.startsWith('mention:')?'disabled ':'';
             return '<div class=choice><div class="pick '+(!y.on?'off':'')+'"><label><input type=checkbox data-on="'+i+'" '+disabled+(y.on?'checked':'')+'><b>/'+esc(y.name)+'</b><small>'+y.rows.length+'회</small></label>'+
               '<select aria-label="담을 모음집" data-type="'+i+'" '+disabled+'>'+options(y)+'</select></div><div class="row fine"><small class=grow>'+
-              (y.key.startsWith('mention:')?'문장 내 언급 · 참고':y.pref?'내 설정':y.diary?'기존 일기':y.review?'확인 필요':'추천')+(y.label?' · '+esc(y.label):'')+'</small>'+
-              (can?'<label><input type=checkbox data-local="'+i+'" '+(y.local?'checked':'')+'> 이 방만</label>':'')+
-              B('preview:'+i,'원문','','accent')+'</div></div>'
+              (y.key.startsWith('mention:')?'문장 내 언급 · 참고':y.pref?'내 설정':y.diary?'기존 일기':y.collected?'수집한 기록 있음':j===3?'진행 · 지시':y.review?'확인 필요':'추천')+(y.label?' · '+esc(y.label):'')+'</small>'+
+              (can?'<label><input type=checkbox data-local="'+i+'" '+(y.local?'checked':'')+'> 이 방만</label>':'<small>이 방 전용</small>')+
+              B('preview:'+i,'응답 미리보기','','accent')+'</div></div>'
+            }).join('')+(j===3?'</details>':'')
           }).join('')+(!choices.length?'<p class=empty>확인된 단축어가 없어요. 설정에서 일기 단축어를 직접 입력할 수 있어요.</p>':'')+
-          '<p class=foot>같은 계정에서 사용 ID가 일치하면 다른 방에서도 적용돼요. ID가 없으면 이 방에서만 적용합니다. 기존 일기는 일기 설정에서 관리하세요.</p></div>'+
+          '</div>'+
           (!session.book?'<div class="row actions">'+B('manual','일기 직접 설정','book','accent')+B('restore','백업 파일에서 시작하기','box','accent')+'</div>':'')+'<div class=go>'+B('apply',session.book?'선택 반영하기':'선택한 기록 모으기','','primary')+'</div>')
       }
       function setupStart(z){
         if(!session.book&&!z){go('scan');firstOpen();return}
         const f=data();const choices=Folio.groups({...f,index:z?.index||f.index},session.common||Folio.shared(),session.book);
+        const collected=new Set([...f.records,...(f.refs||[])].map(r=>r.q));
         for(const y of choices){
+          y.collected=y.rows.some(x=>collected.has(x.q));
           if(!Folio.shareable(y.key,session.folioOwner))y.local=true;
           if(!defs().some(t=>t.id===y.target)){y.target='general';y.on=false;y.review=true}
           if(!y.pref&&y.diary)y.local=true;
@@ -14207,7 +14329,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         for(const group of names.values())if(group.length>1){
           group.forEach((y,i)=>{y.label='같은 이름 '+(i+1)+' · 요청 #'+y.rows[0].n})
         }
-        go('setup',{choices})
+        go('setup',{choices,others:false,scrollSetup:0})
       }
       function preview(m){
         const group=m.choices[m.preview];
@@ -14215,7 +14337,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           const live=session.folioScan?.live.get(x.q),r=data().records.find(r=>r.q===x.q);
           const parts=live?.parts||r?.parts||session.book?.entries.find(e=>e.request.id===x.q)?.link?.parts;
           return '<details><summary>#'+x.n+' · '+esc(x.hint.type)+' · '+esc(x.status==='linked'?'연결됨':'연결 확인 필요')+'</summary><p class=sub>'+esc(x.hint.reason)+'</p>'+
-            (live?'<p>'+esc(live.field.text)+'</p>':'')+(x.hint.candidates?.length?'<p class=sub>후보 · '+esc(x.hint.candidates.join(', '))+'</p>':'')+(parts?.length?parts.map(p=>'<pre>'+esc(p.text)+'</pre>').join(''):'<p>원문이 없어요. 전체 갱신으로 다시 확인하세요.</p>')+'</details>'
+            (live?'<p>요청 · '+esc(live.field.text)+'</p>':'')+(x.hint.candidates?.length?'<p class=sub>후보 · '+esc(x.hint.candidates.join(', '))+'</p>':'')+(parts?.length?parts.map(p=>'<pre>'+esc(p.text)+'</pre>').join(''):'<p>원문이 없어요. 전체 갱신으로 다시 확인하세요.</p>')+'</details>'
         }).join('')+B('return','선택으로 돌아가기','prev')+'</div></div>'
       }
       function home(m){
@@ -14241,7 +14363,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const r=rows().find(x=>x.q===m.edit);
         if(!r)return manage();
         const fresh=session.folioScan?.live.get(r.q);
-        return '<div class="scroll grow"><div class=home><h2>기록 연결</h2>'+
+        return '<div class="scroll grow"><div class=home><h2>다른 모음집에도 담기</h2><p class=guide>'+(r.diary?'이 일기는 일기장에 그대로 남아요. 함께 보고 싶은 모음집을 선택하세요.':'체크한 모음집에서 이 기록을 함께 볼 수 있어요. 연결을 모두 풀어도 ‘모든 목록에서 제외’를 선택하지 않으면 전체 기록에 남아요.')+'<br>이 한 건에만 적용돼요. 체크를 풀어도 원문은 지워지지 않고 앞으로 수집할 단축어 설정도 그대로예요.</p>'+
           (r.diary?'<p>일기장 · '+esc(r.diary.title)+'</p>':'')+
           (r.diary&&!r.ref?'':'<label class=add>'+(r.diary?'일반 목록 제목':'제목')+' <input id=custom maxlength=120 value="'+esc((r.ref?data().refs.find(o=>o.q===r.ref)?.title:r.title)||'')+'" placeholder="'+esc(title(r))+'"></label>')+
           (r.warning&&!r.ref&&fresh?.status==='linked'?'<details><summary>변경된 원문 확인</summary>'+fresh.parts.map(p=>'<pre>'+esc(p.text)+'</pre>').join('')+B('replace','확인한 원문으로 교체')+'</details>':'')+
@@ -14256,18 +14378,19 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           .some(t=>t?.toLowerCase().includes(q)));
         m.items=items;
         const narrow=layer.clientWidth<=800;
-        const at=items.findIndex(r=>r.q===m.q);
+        const at=items.findIndex(r=>r.q===(m.q||(!narrow&&m.lastQ)));
         const r=items[at]||(!narrow&&items[0]);
         m.q=r?.q||null;
+        if(m.q)m.lastQ=m.q;
         const idx=items.indexOf(r);
         const label=m.group==='all'?'전체 기록':name(m.group);
         return '<main>'+(!narrow||!r?'<aside><div class=tools><div class=row><h2 class=grow>'+esc(label)+' <small>'+items.length+'건</small></h2>'+B('refresh','갱신','refresh','tint')+'</div><label class="row search">'+icon('search')+'<input type=search id=filter value="'+esc(m.query||'')+'" placeholder="제목, 본문 검색" aria-label="기록 검색"></label>'+
-          (m.group==='diary'?B('native','일기장 열기'):'')+(session.folioNotice?'<small>'+esc(session.folioNotice)+'</small>':'')+'</div><div class="items scroll">'+items.map((x,i)=>'<button data-a="read:'+i+'" class="item '+(r===x?'current':'')+'"><span class="grow cut"><small>'+(place?.q===x.q?'<span class=badge>읽던 기록</span>':'')+'#'+x.n+(x.links.some(k=>available.has(k))?'':' · 미연결')+(x.warning?' · 이전 저장본':'')+'</small><b class=cut>'+esc(title(x))+'</b><small class=cut>'+esc(x.parts[0].text.slice(0,90))+'</small></span>'+icon('next')+'</button>').join('')+
-          (items.length?'':'<p class=empty>'+(q?'검색 결과가 없어요. 다른 검색어로 찾아보세요.':'표시할 기록이 없어요.')+'</p>')+'</div><footer>'+B('home','홈','home')+B('setup','단축어','set')+'</footer></aside>':'')+
-          (r?'<section class=reader><article class=scroll><div class=page><div class=title><div class=over>'+esc(label)+' · #'+r.n+'</div><h1>'+esc(title(r))+'</h1>'+
-            (r.warning?'<small>원문 변경 또는 연결 확인 필요 · 이전 저장본을 표시합니다.</small>':'')+'<div class="row actions">'+B('edit:'+all.indexOf(r),'모음집 연결')+
-            (r.diary?B('goDiary','일기장에서 열기'):B('raw',m.raw?'독서용':'원문 보기'))+'</div></div><div class="prose '+(m.raw?'raw':'')+'">'+
-            r.parts.map(()=>'<pre></pre>').join('')+'</div></div></article><footer>'+B('home','홈','home','tohome')+
+          (m.group==='diary'?B('native','일기장 열기'):'')+(session.folioNotice?'<small>'+esc(session.folioNotice)+'</small>':'')+'</div><div class="items scroll">'+items.map((x,i)=>'<button data-a="read:'+i+'" class="item '+(r===x?'current':'')+'"><span class="grow cut"><small>'+(place?.q===x.q?'<span class=badge>읽던 기록</span>':'')+(x.links.some(k=>available.has(k))?'':'미연결 ')+(x.warning?'이전 저장본':'')+'</small><b class=cut>'+esc(title(x))+'</b><small class=cut>'+esc(Folio.presentation.preview(x.parts))+'</small></span>'+icon('next')+'</button>').join('')+
+          (items.length?'':'<p class=empty>'+(q?'검색 결과가 없어요. 다른 검색어로 찾아보세요.':'표시할 기록이 없어요.')+'</p>')+'</div><footer>'+B('setup','단축어','set')+'</footer></aside>':'')+
+          (r?'<section class=reader><article class=scroll><div class=page><div class=title><div class=over>'+esc(label)+'</div><h1>'+esc(title(r))+'</h1><details><summary>기록 정보</summary>요청 #'+r.n+'</details>'+
+            (r.warning?'<small>원문 변경 또는 연결 확인 필요 · 이전 저장본을 표시합니다.</small>':'')+'<div class="row actions">'+B('edit:'+all.indexOf(r),'다른 모음집에도 담기')+
+            (r.diary?B('goDiary','일기장에서 열기'):'')+(!r.diary||r.ref?B('raw',m.raw?'독서용':'원문 보기'):'')+'</div></div><div class="prose '+(m.raw?'raw':'')+'">'+
+            r.parts.map(()=>'<pre></pre>').join('')+'</div></div></article><footer>'+
             I('previous','이전','prev','',idx<=0)+'<small>'+(idx+1)+' / '+items.length+'</small>'+I('next','다음','next','',idx+1>=items.length)+'</footer></section>':'')+'</main>'
       }
       function show(){
@@ -14288,7 +14411,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
         if(m.page==='diary'){hide();return false}
         layer.style.cssText='position:absolute;inset:0;z-index:2;display:flex;min-width:0';
-        app.style.setProperty('display','none','important');
+        layer.inert=false;app.inert=true;app.style.setProperty('display','none','important');
         if(s.error&&!s.loaded&&!s.loading)m.page='fail';
         const p=m.page;
         const progressView='<div class=progress>'+logo+'<h2>'+(p==='scan'?'사용한 단축어를 찾고 있어요':p==='auto'?'저장한 기록을 여는 중':'기록을 모으는 중')+'</h2><p role=status id=live></p>'+B('halt','중단')+(!s.book?B('manual','일기 직접 설정','book'):'')+'</div>';
@@ -14298,14 +14421,22 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const z=st.style,small=layer.clientWidth<=800;
         box.className=z.paper===3?'dark':'';
         for(const [k,v] of Object.entries({font:z.font?'Batang,serif':'inherit',size:z.size+'px',pad:(small?4+z.pad*4:10+z.pad*6)+'px',lh:1.3+.13*z.lh,gap:(z.gap-1)*.32+'em',paper:['#ffffff','#f2efff','#eaf5ff','#202233'][z.paper]}))box.style.setProperty('--'+k,v);
+        m.width=layer.clientWidth;
         const article=find('article');
         if(article){
           const row=m.items.find(r=>r.q===m.q);
-          article.querySelectorAll('pre').forEach((el,i)=>{el.textContent=row.parts[i].text;if(!m.raw&&!row.diary)el.className=partStyle(row.parts[i])});
+          article.querySelectorAll('pre').forEach((el,i)=>{
+            const p=row.parts[i],format=!m.raw&&(!row.diary||row.ref);
+            el.textContent=format?Folio.presentation.body(p.text):p.text;
+            if(format){el.hidden=!el.textContent.trim();el.className=partStyle(p)}
+          });
           const place=data().places.find(p=>p.group===m.group&&p.q===m.q);
-          article.scrollTop=(place?.y||0)*Math.max(0,article.scrollHeight-article.clientHeight);
+          article.scrollTop=(m.offsets?.get(positionKey(m))??place?.y??0)*Math.max(0,article.scrollHeight-article.clientHeight);
 
-          article.onscroll=()=>{clearTimeout(m.timer);m.timer=setTimeout(()=>rememberPlace(m),360)}
+          article.onscroll=()=>{
+            if(!article.isConnected||layer.inert||m.width!==layer.clientWidth)return;
+            position(m,article);clearTimeout(m.timer);m.timer=setTimeout(()=>rememberPlace(m),360)
+          }
         }
         const list=find('.items');
         if(list){
@@ -14315,10 +14446,22 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const setupBox=find('.setup');if(setupBox)setupBox.scrollTop=m.scrollSetup||0;
         progress();return true
       }
+      const positionKey=m=>JSON.stringify([m.group,m.q,!!m.raw]);
+      function position(m,el){
+        const y=Math.min(1,Math.max(0,el.scrollTop/Math.max(1,el.scrollHeight-el.clientHeight)));
+        (m.offsets??=new Map()).set(positionKey(m),y);
+        return y
+      }
+      function resize(){
+        const m=ctx();
+        if(layer.inert||m?.page!=='list'||st.settings||st.pick)return false;
+        if(m.width!==layer.clientWidth)show();
+        return true
+      }
       function rememberPlace(m=ctx()){
         const el=find('article');
-        if(!el||disabled()||!m?.q||m!==ctx()||m.page!=='list'||!session.book)return;
-        const y=Math.max(0,el.scrollTop/Math.max(1,el.scrollHeight-el.clientHeight));
+        if(layer.inert||!el||disabled()||!m?.q||m!==ctx()||m.page!=='list'||!session.book)return;
+        const y=position(m,el);
         const p={group:m.group,q:m.q,y};
         if(data().places.some(v=>v.group===p.group&&v.q===p.q&&Math.abs(v.y-y)<.001))return;
         const s=session;
@@ -14351,7 +14494,9 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const m=ctx();
         if(id==='diary'&&!rows().some(r=>!r.diary&&!r.hidden&&r.links.includes(id))){m.page='diary';if(paint)draw();return}
         const place=data().places.find(p=>p.group===id);
-        Object.assign(m,{page:'list',group:id,query:'',q:place?.q||null,scroll:0,raw:false});if(paint)show()
+        if(m.group===id)m.page='list';
+        else Object.assign(m,{page:'list',group:id,query:'',q:place?.q||null,lastQ:null,scroll:0,raw:false});
+        if(paint)show()
       }
       function refresh(full){
         if(disabled())return;
@@ -14380,20 +14525,36 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       function back(){
         const m=ctx();
         if(m.page==='preview')return go('setup');
+        if(session.book&&m.page==='setup'&&m.setupFrom)return resume(m.setupFrom);
+        if(m.page==='manage'&&m.manageFrom)return resume(m.manageFrom);
         if(m.page==='edit')return go(m.origin||'manage');
         if(m.page==='list'&&m.q&&layer.clientWidth<=800){offscreen();return go('list',{q:null})}
-        if(m.page!=='home'&&session.book)return go('home');
+        if(m.page!=='home'&&session.book){offscreen();return go('home')}
         closeReader()
+      }
+      function resume(origin){
+        if(origin.settings){ctx().page=origin.page;st.settings=true;st.sub=origin.sub;return draw()}
+        go(origin.page)
+      }
+      function configure(page){
+        const m=ctx();
+        offscreen();
+        m[page+'From']={page:m.page,settings:st.settings,sub:st.sub};
+        st.settings=false;
+        return page==='setup'?setupStart(session.folioScan):go(page)
       }
       function offscreen(){
         const m=ctx();clearTimeout(m?.timer);
-        if(m?.page==='list')rememberPlace(m);
+        if(m?.page==='list'&&!layer.inert){
+          m.scroll=find('.items')?.scrollTop??m.scroll;rememberPlace(m)
+        }
       }
       async function click(a){
-        if(!st||st.s!==session||session.id!==room())return;
+        if(!st||layer.inert||st.s!==session||session.id!==room())return;
         const [k,v]=a.split(':'),m=ctx(),s=session;
         m.scroll=find('.items')?.scrollTop??m.scroll;
         m.scrollSetup=find('.setup')?.scrollTop??m.scrollSetup;
+        m.others=find('#others')?.open??m.others;
         if(k==='close')return closeReader();
         if(k==='manual'&&!s.book&&!run){fillFirst(s);return go('diary')}
         if(k==='halt'){(s.startup?.scan||run)?.ac.abort();return}
@@ -14406,21 +14567,20 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         if(k==='home'){offscreen();return go(s.book?'home':'scan',{scanning:null})}
         if(k==='open')return open(v);
         if(k==='refresh'||k==='full'){offscreen();return refresh(k==='full')}
-        if(k==='setup')return setupStart(s.folioScan);
+        if(k==='setup'||k==='manage')return configure(k);
         if(k==='preview')return go('preview',{preview:+v});
-        if(k==='manage')return go('manage');
         if(k==='apply'){
           const patch=m.choices.filter(y=>y.changed||(!y.pref&&y.on&&!y.diary)).map(y=>({key:y.key,on:y.on,target:y.target,local:y.local}));
           if(!s.book&&!m.choices.some(y=>y.on&&!y.key.startsWith('mention:')))return go('setup',{error:'수집할 단축어를 하나 이상 선택하세요.'});
           const need=patch.some(p=>p.on&&m.choices.find(y=>y.key===p.key).rows.some(x=>!s.folioScan?.live.has(x.q)&&
             !data().records.some(r=>r.q===x.q)&&!s.book?.entries.some(e=>e.request.id===x.q)));
           if(s.book&&need&&!window.confirm('저장하지 않은 과거 원문을 찾기 위해 전체 갱신할까요?'))return;
-          s.nextRules=patch;m.after='auto';go('wait');
+          s.nextRules=patch;m.after=m.setupFrom?.page==='list'?'list':'auto';go('wait');
           if(!s.book)return btnStart();
           if(need||!run?.d.complete||run.d.partial&&s.book.commands!==JSON.stringify(keys))return btnStart();
           return persist()
         }
-        if(k==='list'){offscreen();return go('list',{q:null})}
+        if(k==='list'&&layer.clientWidth<=800){offscreen();return go('list',{q:null})}
         if(k==='read'||k==='next'||k==='previous'){
           offscreen();
           const index=k==='read'?+v:m.items.findIndex(x=>x.q===m.q)+(k==='next'?1:-1);
@@ -14490,7 +14650,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         if(input.id!=='filter'||m.page!=='list'||e.isComposing)return;
         if(m.query===input.value)return;
         const {selectionStart,selectionEnd}=input;
-        clearTimeout(m.timer);
+        offscreen();
         m.query=input.value;m.scroll=0;m.raw=false;
         show();
         const field=find('#filter');
@@ -14509,7 +14669,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         y.changed=true
       };
       const btnStart=()=>root.querySelector('#start').click();
-      return {show,hide,leave,progress,finished,refresh,back,go,setupStart,offscreen,open}
+      return {show,hide,leave,configure,resize,progress,finished,refresh,back,go,setupStart,offscreen,open}
     })();
 
 
@@ -14562,6 +14722,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         anchor:line?fingerprint(line.trim()):undefined};
     }
     function capture(){
+      if(app.inert)return;
       if(st.pick&&get('.recordRows'))st.pick.y=get('.recordRows').scrollTop;
       const list=get('.items'),a=get('article');
       if(list)st.listY=list.scrollTop;
@@ -14939,6 +15100,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
         if(saving){
           const {data}=await Vault.snapshot(s);
+          for(const room of data.rooms)Folio.recover(room);
           const text=await Archive.encode(data);
           if(!here())return;
           const link=document.createElement('a');
@@ -15065,7 +15227,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       if(!trial&&!st.settings&&!st.pick&&s.book){
         const bar=document.createElement('div');bar.className='collectionNav';
         bar.innerHTML=B('folioHome','홈','book')+B('folioSetup','단축어'+(s.pendingRecords?' · '+s.pendingRecords:''),'set')+
-          (st.current?B('folioLink','연결','list'):'')+(solo?B('close','닫기','x'):'');
+          (st.current?B('folioLink','함께 담기','list'):'')+(solo?B('close','닫기','x'):'');
         app.prepend(bar);
       }
 
@@ -15687,12 +15849,13 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       });
     }
     async function act(a){
-      if(st.archiving)return;
+      if(st.archiving||app.inert)return;
       if(a==='folioHome'||a==='folioManage'||a==='folioSetup'||a==='folioLink'){
-        checkpoint();st.settings=false;
+        checkpoint();
+        if(a==='folioSetup'||a==='folioManage')return libraryUI.configure(a==='folioSetup'?'setup':'manage');
+        st.settings=false;
         if(a==='folioLink')return libraryUI.go('edit',{edit:'d:'+st.current,origin:'diary'});
-        if(a==='folioSetup')return libraryUI.setupStart(session.folioScan);
-        return libraryUI.go(a==='folioHome'?'home':'manage')
+        return libraryUI.go('home')
       }
 
       if(a.startsWith('archive'))return archiveAction(a);
@@ -15835,12 +15998,13 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
     }).observe(btn('transferNote'),{childList:true});
     function layout(){
       if(!normal()||!reader.open)return;
-      if(!trial&&normal()&&st?.multi.page==='list'&&!st.settings){libraryUI.show();return}
+
 
       const vv=window.visualViewport;
       if(vv&&window.innerWidth<=855){
         reader.style.height=vv.height+'px';reader.style.top=vv.offsetTop+'px';reader.style.bottom='auto';
       }else for(const key of ['height','top','bottom'])reader.style.removeProperty(key);
+      if(!trial&&libraryUI.resize())return;
       const narrowNow=small(),width=app.clientWidth,a=get('article');
       const resized=st.width&&st.width!==width;
       // ResizeObserver can run before the scroll event or its 120ms debounce.
