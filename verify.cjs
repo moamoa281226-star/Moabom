@@ -18,6 +18,10 @@ for(const f of files){
  if(f.endsWith('.js'))new Function(s);
 }
 const js=read('Moabom.user.js');
+assert.doesNotMatch(js,/btn\('open'\)|#open\b|id="open"/);
+assert.equal(js.match(/shelf\.enter\(\)/g).length,1);
+assert(js.includes("outer.id='moabom-launch-host'")&&js.includes("outer.attachShadow({mode:'open'})"));
+assert(js.includes("b.id='moabom-launch';b.type='button'")&&js.includes("b.setAttribute('aria-label','모아봄 열기')"));
 const header=js.split('// ==/UserScript==')[0];
 const field=k=>{
  const lines=header.split('\n').filter(l=>l.startsWith('// @'+k+' '));
@@ -278,6 +282,22 @@ assert.ok(!typeset('<img src=x>\n<script>텍스트</script>').includes('<script>
 // Reflow keeps source offsets, including gaps that are hidden during normal reading.
 const frame=['╔══════╗','║ **비가** 내렸다. ║','╠══════╣','║   - [x] ~~기록~~ ║','║     ║','║     저녁 거리 ║','╚══════╝'].join('\r\n');
 const framed=typeset(frame);
+const cardBox='╔══════╗\n║ 피드 🌊          21:10 ║\n╠════╣\n║ 1/2 사진 설명 · Walk ║\n║ 2/2 사진 설명 · Sea   ║\n║   └ 답글  봄이야 ║\n╚════════╝';
+const faceLines=['      .---.','     /     \\   "PLEASE WAIT."','    | () () |  (잠시 기다려 주세요.)','     \\  ^  /','      |||||'].join('\n');
+const sheetBlock=(cols,n)=>{
+ const sep='+'+'---+'.repeat(cols);
+ return [sep,...Array.from({length:n},(_,i)=>'|'+Array.from({length:cols},(_,j)=>' 값'+i+j+' '.repeat(i+1)+'|').join('')),sep].join('\n');
+};
+const grids090=[sheetBlock(6,7),sheetBlock(6,3),sheetBlock(5,3)].join('\n탭 설명\n');
+const asText=s=>'~~~text\n'+s+'\n~~~';
+assert(typeset(asText(cardBox),'답글').includes('<mark>답글</mark>'));
+assert(typeset(asText(cardBox)).includes('frame double'));
+assert.equal(typeset(asText(grids090)).match(/gScroll/g).length,3);
+assert(typeset(asText(grids090),'값25').includes('<mark>값25</mark>'));
+for(const t of [faceLines,'~~~PC\n'+faceLines+'\n~~~']){
+ const html=typeset('앞 문장\n'+t+'\n뒤 문장','기다려');
+ assert(html.includes('drawingRoll')&&html.includes('| () () |')&&html.includes('<mark>기다려</mark>'));
+}
 for(const s of ['frame double','<strong>비가</strong>','  ☑','<s>기록</s>','class="words"></div>','>    저녁 거리</div>'])
  assert.ok(framed.includes(s),s);
 assert.equal(framed.match(/class="rail"/g).length,3);
@@ -460,6 +480,30 @@ async function checkArchive(){
    room.edits.d1={title:'저장 제목',favorite:true,author:'봄'};
    room.edits.d2={excluded:true};
    room.position={uid:'d1',id:'q1',sourceId:'r1',fraction:.4};
+   const refresh=(change,picks=new Map(),partial=false)=>{
+     const records=structuredClone(book.entries);
+     change(records[0]);
+     const current={rows:[],cut:1,d:{partial},seen:new Map(['q1','q2','r1','r2','new','tail'].map(k=>[k,{raw:{}}]))};
+     const next=reconcileBook({...book,trail:[['q1']]},{records,id,schema:1,count:10},current,picks);
+     next.folio=Folio.blank();
+     Folio.protect(book,next,current);
+     return next;
+   };
+   const regenerate=e=>e.response.id='new';
+   for(const change of [e=>e.request.text+=' 새 요청',e=>e.response.text+=' 교정',regenerate]){
+     for(const partial of [false,true]){
+       const held=refresh(change,new Map(),partial);
+       assert.deepEqual(held.entries,book.entries);
+       assert.deepEqual(held.folio.missing,['q1']);
+       const indexed=await indexBook(room,held,localKeys,room.position);
+       assert.deepEqual(indexed.edits,room.edits);
+       assert.deepEqual(indexed.position,room.position);
+     }
+   }
+   assert.equal(refresh(regenerate,new Map([['q1','new']])).entries[0].response.id,'new');
+   const longer=refresh(e=>e.link={edges:[],earlier:[],candidates:[],parts:[e.response,{id:'tail',text:'이어진 문장'}]});
+   assert.equal(longer.entries[0].link.parts.length,2);
+   assert(!longer.folio.missing);
    const next=structuredClone(book);
    next.folio=Folio.blank();
    next.entries[0].state='deleted';
@@ -537,6 +581,21 @@ async function checkArchive(){
    assert.equal(type,'board');assert.equal(v.role,'board');
    const displayed=(row,v)=>P.view(row,v).map(p=>p.text).join('');
    assert.equal(displayed(r,v),content);
+   for(const kind of ['LITTLE_STEPS','TANGO','BADGE'])for(const suffix of ['','_OUTPUT']){
+     const m='[ ](# "'+kind+suffix+' /일기 제목: 자료")',story='*그리고 하루가 지나갔다.*';
+     const read=text=>{const row={parts:[{text}]};return displayed(row,P.inspect(row,'general'))};
+     assert.equal(read(m+'\r\n'+story+'\n'+m).trim(),story);
+     for(const text of [story+'\n> '+m,'~~~\n'+m+'\n~~~',story+'\n'+m+'\n'+story,story+'\n'+m.slice(0,-1)])
+       assert(read(text).includes(m.slice(0,-1)));
+     for(const name of ['이어서','스킵']){
+       const row={hits:[{name,kind:'marker'}],field:{gaps:['','']},status:'linked',parts:[{text:story}]};
+       const hint=Folio.classify(row);
+       row.parts[0].text+='\n'+m;
+       row.hint=Folio.classify(row);
+       assert.deepEqual(row.hint,hint);
+       assert.equal(P.section({name,rows:[row]}),3);
+     }
+   }
    assert.deepEqual(v.spans.map(s=>[s.part,s.start,s.end]),[[1,1,content.length+1]]);
    assert.equal(JSON.stringify(r),orig);
    const extra={...r,links:['letter','custom']};
@@ -644,7 +703,17 @@ async function checkArchive(){
    // A complete roster and the first speaker must agree. These are synthetic.
    const roomText='--- 💬 바닷길 (3) ---\n🟢 산호 (온라인)\n🔴 파도 (2분 전)\n🟢 등대 (활동 중)\n---\n[2031.08.02]\n파도: 산책할까?\n등대: 좋아';
    const members=t=>flow.roster(channel(t).plan);
-   assert.deepEqual(members(roomText),{start:1,end:4,count:3});
+   const chatPreview=(text,q='')=>{
+     const row={parts:[{id:'a',text}],bodyType:'chat'},v=P.inspect(row,'chat');
+     const summary=flow.listSnippet(row,v,q,()=>channel(text).plan);
+     assert.equal(row.parts[0].text,text);
+     return summary;
+   };
+   assert(chatPreview(roomText).startsWith('파도: 산책할까?'));
+   assert(chatPreview(roomText.replace('산책할까?', '잘 지내?')).startsWith('파도: 잘 지내?'));
+   assert(chatPreview(roomText,'2분 전').includes('2분 전'));
+   assert(chatPreview(roomText.replace('파도:', '노을:')).includes('바닷길'));
+   assert.deepEqual(members(roomText),{start:1,end:4,count:3,first:6});
    for(const other of [
      roomText.replace('(3)','(2)').replace('🟢 등대 (활동 중)\n',''),
      roomText.replace('파도:','노을:'),roomText.replace('(온라인)','(번역문)'),
@@ -689,6 +758,7 @@ async function checkArchive(){
    }
    const several=channel('2026-04-03\n[나]: 바다\n다음 줄\n별: 산책\n오전 9:10 봄｜바람\n[09:20] 여름  꽃\n>**겨울**\n사진: 하늘\n읽음 9:21\n해님이 입장했습니다.');
    assert.equal(several.turns.length,5);
+   assert.equal(channel('[푸른 달]: 공지\n[나]: 확인\n[봄]: 네').turns.length,3);
    assert(several.d.media[1].turn.self);
    assert.equal(several.d.media[9].role,'event');
    assert.equal(several.d.media[0].role,'event');
@@ -705,12 +775,41 @@ async function checkArchive(){
    assert.equal(P.selectType(anon),'general');assert.equal(P.selectType({...anon,manualType:'chat'}),'chat');
    assert.equal(P.selectType({...anon,manualType:'auto',ruleType:'chat'}),'general');
    assert.equal(P.selectType({...anon,manualType:'doc',ruleType:'chat'}),'doc');
-   for(const name of ['독립진행','세계진행','스킵','하루진행','키스신','평판','이어생성방지']){
+   assert.equal(Folio.types.map(t=>t.label).join('/'),'일기장/휴대폰/내 컴퓨터/톡방/커뮤/문서함/🥵 보고서/편지함/SNS/잡동사니');
+   for(const name of ['독립진행','세계진행','이어서','스킵','하루진행','키스신','평판','이어생성방지']){
      const item=(text,extra='')=>{
        const x={status:'linked',hits:[{name,kind:'marker'}],parts:[{text}],field:{gaps:['',extra]}};
        return {...x,hint:Folio.classify(x)}
      };
      const story=item('다음 날이 되었다.'),choice={name,review:true,rows:[story]};
+     if(['이어서','스킵'].includes(name)){
+       const panel='~~~상태창\n시간: 낮\n위치: 공원\n~~~',text=story.parts[0].text;
+       const who='이름: 봄\n의상: 셔츠\n위치: 정원';
+       const user='~~~유저정보\n'+who+'\n~~~',bar='【📅 2026/04/01(水) ｜ 🌤️ 맑음 ｜ 턴 7】';
+       const profile='~~~유저정보\n‣ 여름 (가수 · 31세/여)\n∥ 의상: 코트\n∥ 위치: 정원\n~~~'.replaceAll('~','\x60');
+       const clock='**♻　─│Ⅲ│2036.05.03.토요일 21:15│맑음│31턴**';
+       const pieces=[profile,clock,clock+'\n'+profile,clock.replace('31턴','31턴　𐦐')+'\n'+profile,
+         panel,panel.replace('상태창','유저정보'),user,user.replace('유저정보','사용자 정보'),
+         user.replace('유저정보',''),user.replace('유저정보','[유저 정보]').replace(/\n의상: /,' | 의상: '),
+         '~~~\n[유저정보]\n'+who+'\n~~~',bar,'[날짜: 4월 1일] [날씨: 맑음] [턴: 7]',
+         '╭─ 날짜: 2026-04-01 │ 날씨: 맑음 │ 턴: 7 ─╮','~~~HUD\n'+bar+'\n~~~'];
+       for(const s of [...pieces.flatMap(p=>[p+'\n'+text,text+'\n'+p]),'~~~text\n'+text+'\n~~~']){
+         const rows=[item(s)];
+         assert.equal(P.section({...choice,rows}),3);
+         for(const on of [true,false])assert.equal(P.section({...choice,rows,pref:{on,target:'doc'}}),0);
+         assert.equal(P.section({...choice,rows,collected:true}),0);
+         assert.equal(rows[0].parts[0].text,s)
+       }
+       for(const s of [profile,clock,clock+'\n나의 일기\n'+text,profile.replace('정원','정원\n∥ 기록: 계획')+'\n'+text,
+         panel,user,bar,panel+'\n'+text+'\n제목: 편지',text+'\n~~~\n일기',text+'\n~~~js\nprint(1)\n~~~',
+         text+'\n'+user.slice(0,-3),text+'\n'+user.replace('정원','정원\n메모: 주말 여행'),
+         text+'\n'+user.replace('유저정보','보고서'),text+'\n'+user.replace('유저정보','js'),
+         text+'\n~~~\n날짜: 4월 1일\n날씨: 맑음\n~~~',text+'\n'+bar+' | 제목: 회의록',
+         text+'\n'+bar+'\n[봄]: 답장',text+'\n~~~유저정보\n이름: 봄\n~~~']){
+         assert.equal(P.section({...choice,rows:[item(s)]}),2);
+         assert.equal(P.section({...choice,rows:[item(bar+'\n'+text),item(s)]}),2)
+       }
+     }
      const original=JSON.stringify(choice);
      assert.equal(P.section(choice),name==='평판'?2:3);
      for(const row of [item('시간: 낮\n장소: 공원'),item('보고서\n작성자: 별\n제목: 산책'),
@@ -794,6 +893,25 @@ async function checkArchive(){
    }
    const grid=run('| 항목 | 내용 |\n|---|---|\n| 가 | 나 |\n| 다 | 라 |');
    assert(grid.layout.groups[0].stack);assert.equal(grid.visible.replace(/\s/g,''),'항목내용가나다라');
+   const framed090=run(asText(cardBox),'답글');
+   assert(framed090.kinds.includes('box')&&!framed090.visible.includes('text'));
+   assert.equal(framed090.hits[0][0],asText(cardBox).indexOf('답글'));
+   const sheet090=run(asText(grids090),'값25');
+   assert.deepEqual(sheet090.layout.groups.filter(g=>g.ascii).map(g=>[g.cols,g.end-g.i-2]),[[6,7],[6,3],[5,3]]);
+   assert.equal(sheet090.hits[0][0],asText(grids090).indexOf('값25'));
+   assert(sheet090.visible.includes('탭 설명')&&!sheet090.visible.includes('+---'));
+   assert(run(asText(grids090),'+---').visible.includes('+---'));
+   for(const art of [faceLines,'~~~PC\n'+faceLines+'\n~~~']){
+     const s=cardBox+'\n'+art+'\n일반 / 문장 | 유지\n'+cardBox;
+     const page=run(s,'기다려');
+     assert.equal(page.kinds.filter(k=>k==='box').length,2);
+     assert.equal(page.hits[0][0],s.indexOf('기다려'));
+     assert.deepEqual(page.layout.groups.filter(g=>g.kind==='art').map(g=>g.end-g.i),[5]);
+   }
+   assert(!run(cardBox.replace('1/2','┌───┐')).kinds.includes('box'));
+   assert(!run('~~~js\n'+cardBox+'\n~~~').kinds.includes('box'));
+   assert(!run(sheetBlock(5,3).replace('값12','값|12')).kinds.includes('table'));
+   assert(!run(sheetBlock(5,3).split('\n').slice(0,-1).join('\n')).kinds.includes('table'));
    assert(!run('| A | B |\n|---|---|\n| 하나 | 둘 | 셋 |').kinds.includes('table'));
    assert(run('┌─────┐\n│ 안내 │\n└─────┘').kinds.includes('box'));
    assert(!run('┌─────┐\n│ 그림 │').kinds.includes('box'));
@@ -1245,7 +1363,7 @@ async function checkArchive(){
 {
  const start=js.indexOf('const appearance=(()=>{'),end=js.indexOf('// Plans are keyed',start);
  assert(start>0&&end>start);
- const source=js.slice(start,end).replace('return {theme,load,control,start,act,change,dismiss,stop,react,bind,paint}',
+ const source=js.slice(start,end).replace('entrance(m);','themes.get(key(m)).opening();').replace('return {tile,tint,theme,load,control,start,act,change,dismiss,stop,react,bind,paint}',
    'return {theme,load,active,save,quiet,run,themes}');
  const session={},db=new Map(),screen={reduced:false},calls=[];
  const style=Function('session','window','GM_getValue','Vault','RoomOwner','find','const paths={},ctx=()=>null,box={querySelector:find};'+source+';return appearance')(
@@ -1277,6 +1395,10 @@ async function checkArchive(){
  screen.reduced=false;a.look.play='never';style.save(a);visit('room1',one);
  assert.equal(calls.length,4);style.run(a,true);assert.equal(calls.length,5);
  a.look.still=true;style.run(a,true);assert.equal(calls.length,5);
+ a.look.still=false;a.look.play='once';a.look.skin='cracker';a.look.speed=1.5;style.save(a);
+ const otherSkin=visit('room2',one);assert.equal(calls.length,6);assert.equal(otherSkin.look.speed,1.5);
+ assert.equal(visit('room1',one).look.skin,'cracker');assert.equal(calls.length,6);
+ assert.equal(visit('room1',two).look.skin,'spring');
  visit('unverified',null);assert.equal(db.size,2);
  for(const key of db.keys())assert(!key.startsWith('crackHistory.'));
 }
