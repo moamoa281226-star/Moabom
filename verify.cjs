@@ -561,6 +561,66 @@ async function checkArchive(){
    const joined={parts:[{text:head.trimEnd()},{text:content}]};
    assert.equal(displayed(joined,P.inspect(joined,type,['\r\n'])),content);
  }
+ // Public fixtures contain only invented records. Never infer a person
+ // from a collection, a mention, or a diary identity rule.
+ {
+   const P=Folio.presentation,I=P.info;
+   const check=(type,text,more={})=>{
+     const row={q:'q',request:'',bodyType:type,parts:[{id:'a',text}],...more},saved=JSON.stringify(row);
+     const body=P.inspect(row,type),d=I.analyze(row,type,body);
+     assert(!d.error);assert.equal(JSON.stringify(row),saved);
+     const user=P.view(row,body).map(p=>p.text).join('');
+     const restored=d.lines.flatMap(l=>l.spans.map(s=>row.parts[s.part].text.slice(s.start,s.end))).join('');
+     assert.equal(user,restored);
+     assert.equal(d.lines.map(l=>user.slice(l.start,l.next)).join(''),user);
+     for(const n of d.nodes)if(n.parent!=null)assert(n.parent<n.id&&d.nodes[n.parent].until>=n.until);
+     return {...d,user,auto:I.automatic(row)}
+   };
+   const header='문서명: 봄 소식\r\n작성일: 2024-02-29\r\n작성자: 누리\r\n오늘은 2023-05-06을 떠올렸다.';
+   const doc=check('doc',header);
+   assert.equal(doc.auto,'봄 소식');assert.equal(doc.values['기록 날짜'],'2024-02-29');
+   assert.equal(doc.values['작성자'],'누리');assert(doc.facts.some(f=>f.role==='언급 날짜'));
+   assert.deepEqual(check('doc',header,{links:['phone','custom']}),doc);
+   for(const s of ['첫 문장입니다.\n두 번째 줄','제목: 봄\n제목: 가을','제목: 소풍\n제목: 소풍',
+     '제목: 별빛\n댓글 1: 소식','제목: 없음\n본문','제목: 봄\n> 제목: 인용','제목: 봄\n~~~md\n닫지 않은 글'])
+     assert.equal(check('general',s).auto,'');
+   assert.equal(check('doc','작성일: 2025-02-29\n안내').values['기록 날짜'],undefined);
+   assert.equal(check('doc','작성일: 2025-02-28\n작성일: 2025-03-01').values['기록 날짜'],undefined);
+   assert.equal(check('doc','작성자: 하늘\n작성자: 누리').values['작성자'],undefined);
+   const phone=check('phone','📱 가람 PHONE\n검색 기록\n[2026/05/01 08:30] 날씨');
+   assert.equal(phone.values['소유자'],'가람');assert.equal(phone.values['기록 날짜'],undefined);
+   assert(phone.nodes.some(n=>n.kind==='기기 구역'));
+   const conflict=check('phone','📱 가람 PHONE\n📱 하늘 PHONE');
+   assert(!conflict.values['소유자']);assert(conflict.reasons.some(r=>r.includes('충돌')));
+   assert(!check('phone','가람은 휴대폰을 보았다.').values['소유자']);
+   const letter=check('letter','Dear May,\n안녕\n봄 올림\n추신. 좋은 날');
+   assert.equal(letter.values['수신인'],'May');assert.equal(letter.values['발신인'],'봄');
+   const pc=check('pc','~~~작업 폴더\nC:\\notes\\봄.txt\nFrom: 서울 To: 부산\n~~~');
+   assert(!pc.values['발신인']);assert(pc.facts.some(f=>f.value==='봄.txt'));
+   assert(pc.user.includes('작업 폴더'));assert(pc.nodes.some(n=>n.kind==='코드 구역'&&n.closed));
+   const chat=check('chat','[가람]: 반가워 08:15\n[별]: 안녕 08:16\n읽음');
+   assert(!chat.values['작성자']);assert.equal(chat.facts.filter(f=>f.role==='대화 참여자').length,2);
+   assert.equal(chat.facts.filter(f=>f.role==='대화 시각').length,2);
+   const board=check('board','게시판\n작성자: 누리\n댓글 1: 응\n↳ 답장');
+   assert(!board.values['작성자']);assert(board.nodes.find(n=>n.kind==='답글 후보').parent!=null);
+   assert(check('sns','@spring 좋아요 2\n📷 바다').nodes.some(n=>n.kind==='피드'));
+   assert(check('report','1라운드\n평가: 기록').nodes.some(n=>n.kind==='회차'));
+   const a='[//]: # (숨김)\r\n시작 🌿',b=' 이어진 글\r\n| 제목 | 구분 |\n|---|---|\n| 하나 | 둘 |\n╭──╮\n│🐾│\n╰──╯';
+   const joined=check('general','',{parts:[{text:a},{text:b}]});
+   assert(!joined.user.includes('숨김'));assert.equal(joined.lines[0].spans.length,2);
+   assert(joined.nodes.some(n=>n.kind==='표'));assert(joined.user.endsWith('╰──╯'));
+   const row={parts:[{text:'앞\n삭제\n뒤'}]},v={spans:[{part:0,start:0,end:2},{part:0,start:5,end:6}],
+     excluded:[{part:0,start:2,end:5}],hints:[],why:[]};
+   assert.equal(I.analyze(row,'general',v).lines.length,2);
+   assert(I.analyze(row,'general',{...v,spans:v.spans.slice().reverse()}).error);
+   assert.equal(I.analyze({...row,diary:{}},'general',v),null);
+   assert.equal(I.snippet({diary:{preview:'선택된 문장'}},row.parts),'선택된 문장');
+   assert.notEqual(I.snippet({diary:{preview:'선택된 문장'},ref:'q'},row.parts),'선택된 문장');
+   assert.equal(P.preview([{text:'┌─────────┐\n읽을 부분'}]),'읽을 부분');
+   for(const text of ['╭──────────╮','🌙','(=^･ω･^=)','✦✦✦','┌── 제목 ──┐'])
+     assert.equal(P.preview([{text}]),text)
+ }
+
  // One physical response can be collected through either storage path.
  {
    const diaries=await fixture([1,2]),general=await fixture([]);
