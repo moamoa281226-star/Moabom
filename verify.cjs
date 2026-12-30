@@ -561,6 +561,65 @@ async function checkArchive(){
    const joined={parts:[{text:head.trimEnd()},{text:content}]};
    assert.equal(displayed(joined,P.inspect(joined,type,['\r\n'])),content);
  }
+ // Synthetic content only. Check the actual text nodes, including syntax
+ // retained for searches, and separately check the reader-visible text.
+ {
+   const P=Folio.presentation,flow=P.flow;
+   const doc={
+     createTextNode:text=>({textContent:text,visible:text}),
+     createDocumentFragment:()=>doc.createElement('fragment'),
+     createElement(tag){
+       const nodes=[];
+       return {tag,ownerDocument:doc,dataset:{},style:{setProperty(){}},setAttribute(){},
+         append(...a){nodes.push(...a)},replaceChildren(...a){nodes.splice(0,nodes.length,...a)},
+         classList:{add(){}},get textContent(){return nodes.map(n=>n.textContent).join('')},
+         get visible(){return this.className==='mb-syntax'?'':nodes.map(n=>n.visible).join('')}}
+     }
+   };
+   const run=(s,query='')=>{
+     const r={q:'x',parts:[].concat(s).map((text,i)=>({id:String(i),text}))};
+     const v=P.inspect(r,'general'),text=P.view(r,v).map(x=>x.text).join('');
+     const d=P.info.analyze(r,'general',v),layout=flow.plan(text,d);
+     const root=doc.createElement('pre'),hits=flow.matches(r,v,query);
+     const result=flow.render(root,text,layout,hits);
+     assert(!result.reason,result.reason);assert.equal(root.textContent,text);
+     return {visible:root.visible,layout,hits,kinds:layout.groups.map(x=>x.kind)}
+   };
+   const m=run('# 소식\r\n> 반가워요\n- [x] **산책** ~~어제~~\n이름: 봄');
+   assert.deepEqual(m.kinds,['heading','quote','check','field']);
+   assert.equal(m.visible,'소식\r\n반가워요\n- [x] 산책 어제\n이름: 봄');
+   for(const name of ['Messenger','Instagram','report.pdf','file.log','작업 목록','Unknown']){
+     const x=run('~~~'+name+'\n내용\n~~~');
+     assert.equal(x.visible.trim(),name+'\n내용');
+   }
+   assert.equal(run('~~~text\n# 소식\n~~~').visible.trim(),'소식');
+   assert(run('~~~text\n불분명\n~~~').visible.includes('text'));
+   for(const s of ['~~~js\nconst a="**보존**";\n~~~','~~~앱\n**보존**','~~~\n~~~중첩\n**원형**\n~~~\n~~~']){
+     const x=run(s);assert.equal(x.visible,s);assert(x.kinds.includes('code'))
+   }
+   const grid=run('| 항목 | 내용 |\n|---|---|\n| 가 | 나 |\n| 다 | 라 |');
+   assert(grid.layout.groups[0].stack);assert.equal(grid.visible.replace(/\s/g,''),'항목내용가나다라');
+   assert(!run('| A | B |\n|---|---|\n| 하나 | 둘 | 셋 |').kinds.includes('table'));
+   assert(run('┌─────┐\n│ 안내 │\n└─────┘').kinds.includes('box'));
+   assert(!run('┌─────┐\n│ 그림 │').kinds.includes('box'));
+   assert(run(' /\\_/\\   옆 글\n( o.o )  이름').kinds.includes('art'));
+   assert.deepEqual(run(['🌿 하','늘\r','\n소식'],'하늘').hits,[[3,5]]);
+   const spans=[{part:0,start:0,end:1},{part:0,start:3,end:4}];
+   assert.deepEqual(flow.matches({parts:[{text:'가XX나'}]},{spans},'가나'),[]);
+   assert.deepEqual(flow.matches({parts:[{text:'İ 가'}]},null,'가'),[[2,3]]);
+   const el=doc.createElement('pre');
+   assert(flow.render(el,'안전',{groups:[],rows:[]}).reason);assert.equal(el.visible,'안전');
+   for(const c of '•▰✦'){
+     const line=c.repeat(115),preview=text=>P.preview([{text}]);
+     assert.equal(preview(line+'\n일반 문장'),'일반 문장');
+     assert(preview(line+' 일반 문장').includes('일반 문장'));
+     assert.equal(preview(line+' 95%'),line.slice(0,90));
+     assert.equal(preview('~~~\n'+line+'\n~~~\n다음'),line.slice(0,90));
+     assert.equal(preview(line),line.slice(0,90))
+   }
+ }
+
+
  // Public fixtures contain only invented records. Never infer a person
  // from a collection, a mention, or a diary identity rule.
  {
