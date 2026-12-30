@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.8.4
+// @version      0.8.5
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.8.4', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.8.5', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -7868,7 +7868,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.8.4',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.8.5',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8797,7 +8797,7 @@ function parse(field,known){
       const RecordBody=(()=>{
         'use strict';
         const B=common;
-        const version='0.8.2-research.3';
+        const version='0.8.5.1';
         const families={phone:'device',pc:'device',chat:'chat',board:'post',sns:'post',doc:'document',report:'document',letter:'letter'};
         const tests={
           device:[/배터리|알림|통화|노트북|컴퓨터|비행기 모드|desktop|mobile|모니터|프린터|편집기|검색\s*기록|갤러리|📱/i,/충전|저장|복구|화면|잠금|대기열|파일|폴더|메일|메모|메시지|시각|노트|🔋/],
@@ -8832,11 +8832,88 @@ function parse(field,known){
           if(rows.filter(r=>/^\[[^\]]{1,24}\]$/.test(r.s)).length>=3&&/✉|메시지/.test(text))hints.push('chat');
           return {lines,rows,hints,open:!!fence,count}
         }
+        // A complete outer panel can be proved independently of the last fence.
+        // Never infer the end of an open record, or cut through a retained block.
+        function framed(t,L,H,open,role,request){
+          const label=/^(?:상태\s*(?:창|패널|정보)|유저\s*정보|캐릭터\s*상태|status(?:\s*(?:window|panel))?)$/i;
+          const blocks=[];
+          let start=-1;
+          for(const [j,r] of L.entries()){
+            if(r.open)start=j;
+            if(r.in&&!r.close&&/^(?:\x60{3}|~{3})/.test(r.s))return;
+            if((r.close||j===L.length-1)&&start>=0){
+              const a=start,b=j,name=L[a].s.replace(/^(?:\x60{3,}|~{3,})/,'').trim();
+              const items=L.slice(a+1,r.close?b:b+1),body=items.map(v=>v.s).join('\n');
+              const badges=[/📅|📆/,/🔗/,/👥|🔈/,/📍|위치\s*[:|]/,/\[\s*해설자\s*[|:]/].filter(re=>re.test(body)).length;
+              const fields=items.filter(v=>/^(?:의상|착용|소지품|호감도|위치|기분|장소|관계|체력|시간)\s*[:|]/.test(v.s)).length;
+              const named=label.test(name),panel=named&&r.close&&items.length>=3&&
+                (badges>=3&&/(?:#|턴|TURN)\s*\d+|\d{1,2}:\d\d/i.test(body)||fields>=3)&&
+                items.every(v=>/^[━─═=-]+$|^[^|｜]{1,80}[|｜]|^(?:의상|착용|소지품|호감도|위치|기분|장소|관계|체력|시간)\s*[:：]/.test(v.s))&&
+                !items.some(v=>/^(?:#{1,6} |부록|첨부|제목|서명|결론|게시글|작성자|수신인|발신인|댓글|답글|!\[)/.test(v.s));
+              const media=Object.values(tests).some(pair=>pair.every(re=>re.test(body)));
+              const solid=!named&&items.length>=3&&(media||items.filter(x=>x.field||x.time||x.mark).length>=3||
+                items.filter(x=>/^[-*•]\s+.{1,24}[:：]/.test(x.s)).length>=2);
+              blocks.push({a,b,name,panel,named,solid,closed:r.close});start=-1
+            }
+          }
+          if(!blocks.length||blocks.some(b=>b.named&&!b.panel))return;
+          const first=blocks[0],last=blocks.at(-1);
+          const narrator=s=>/^\[(?:해설자|나레이터|내레이터)\s*[|｜:].+\]$/.test(s);
+          const visual=r=>r.image||narrator(r.s);
+          const scene=r=>/^\*[^*].{8,}\*$/.test(r.s)&&/[다요죠네][.!?…]/.test(r.s)||
+            /^\*\*[^*]{1,28}\*\*\s*[|｜:]\s*["“「]/.test(r.s);
+          const external=rows=>rows.length<=24&&rows.every(r=>visual(r)||r.ctl||scene(r))&&
+            (!rows.some(scene)||rows.some(r=>r.image||narrator(r.s))&&rows.some(r=>scene(r)&&r.s.startsWith('*')&&!r.s.startsWith('**')));
+          const why=[],excluded=[];
+          let lo=0,hi=t.length;
+          if(blocks.length>=2&&!/이미지\s*(?:모음|목록)|해설자\s*(?:기록|모음)|상태\s*(?:패널|기록)|부록|별지/.test(request)){
+            const next=blocks[1],prev=blocks.at(-2);
+            if(first.panel&&next.solid&&L.slice(0,first.a).every(r=>r.ctl||visual(r))&&
+               external(L.slice(first.b+1,next.a))){
+              lo=L[next.a].start;why.push('독립된 앞 상태 패널과 기록 시작')
+            }
+            if(last.panel&&prev.solid&&prev.closed&&external(L.slice(prev.b+1,last.a))&&
+               external(L.slice(last.b+1))&&!/부록|별지|첨부|상태창\s*(?:참조|예시)/.test(L[prev.b-1].s)){
+              hi=L[prev.b].next;why.push('완결 기록 뒤 상태 패널과 외부 장면')
+            }
+          }
+          if(lo||hi<t.length){
+            if(hi<=lo)return;
+            if(lo)excluded.push([0,lo,why[0]]);
+            if(hi<t.length)excluded.push([hi,t.length,why.at(-1)]);
+            if(open)why.push('미완성 기록 끝까지 보존');
+            return {version,decision:'extract',review:open,ranges:[[lo,hi]],excluded,why,hints:H,role}
+          }
+        }
+        // Restrict scene transitions to top-level rows with corroborating cues.
+        // Code contents, attached notes, messages and headings are not transitions.
+        function transitions(L,cut){
+          const scene=r=>!r.in&&!r.image&&!r.ctl&&!r.time&&!r.field&&r.s.length>=13&&
+            !/^(?:[-+>•#@]|\*\*|[〔【\[])/.test(r.s)&&/다[.!?](?:\s|$|[*”])/.test(r.s)&&
+            /(?:화면|손가락|주머니|휴대폰|전화기|종이|알림창|책상|책을|펼쳤|뒤집|바라보|밀어 넣|돌아누|고개|걸어|내려다보|올려다보|문고리|발걸음|마우스|뒤돌|눈을|시선)/.test(r.s);
+          const panel=r=>!r.in&&/^(?:\[|〔|【|TURN\s*\d+|[^|]{1,30} [|] )/i.test(r.s)&&
+            /[|/]/.test(r.s)&&/(?:남은 (?:행동|턴)|잔여 행동|행동 대기|TURN\s*\d+|대화 턴\s*\d+|현재 위치\s*:|진행 상황)/i.test(r.s);
+          const opens=L.filter(x=>x.open),closes=L.filter(x=>x.close);
+          if(!opens.length||opens.length!==closes.length||opens.some((r,i)=>closes[i].j-r.j<4))return;
+          const start=opens[0].j,end=closes.at(-1).j;
+          const pre=L.slice(0,start),post=L.slice(end+1);
+          const gaps=opens.slice(1).map((o,i)=>L.slice(closes[i].j+1,o.j));
+          const evidence=rows=>rows.some(panel)&&rows.every(r=>panel(r)||scene(r)||r.ctl);
+          const surrounded=evidence(pre)||evidence(post)||gaps.some(evidence);
+          if(surrounded){
+            for(const rows of [pre,post,...gaps]){
+              if(!rows.length||rows.length>4||!rows.every(r=>r.ctl||panel(r)||scene(r)))continue;
+              cut(rows[0].j,rows.at(-1).j,'기록 바깥 진행 상태와 장면 전환')
+            }
+          }
+          for(const rows of gaps)if(rows.length===1&&/^<!--\s*(?:다음 (?:장면|응답)|출력 (?:금지|중지))[^<>]*-->$/.test(rows[0].s))
+            cut(rows[0].j,rows[0].j,'독립 구역 사이 출력 지침')
+        }
         function analyze(x){
           const t=x.response;
           if(typeof t!=='string')throw TypeError('response must be a string');
           const raw=t.length?[[0,t.length]]:[],keep=(why,decision='preserve')=>({version,decision,review:true,ranges:raw,excluded:[],why:[why],hints:[]});
-          if(/상태창|상태\s*정보|유저정보|상태표/.test(x.request||''))return keep('입력 보호');
+          if(/상태\s*(?:창|정보|패널|표|기록)|유저\s*정보|주석\s*(예시|자료)|캐릭터\s*상태|(?:^|[\s/!])상태(?:$|\s)|\bstatus\b/i.test(x.request||''))return keep('입력 보호');
           const {lines,rows:L,hints:H,open,count}=scan(t),n=L.length;
           if(!n||n>6000)return keep('행 수 보호');
           const hint=Object.hasOwn(families,x.type)?families[x.type]:null,hit=f=>H.includes(f),aligned=hint&&hit(hint);
@@ -8846,6 +8923,9 @@ function parse(field,known){
           const first=L[0],last=L[n-1],shape=L.filter(r=>r.shape&&!r.panel&&!r.ctl).length;
           const strong=H.length>0||shape>=3||count>0;
           if(!count&&n<=10&&(/미작성|기록이 없|전송하지 못|대화가 없|생성할 수 없|아무것도 .{0,8}않았|(?:내역|기록).{0,9}(?:지워졌|볼 수 없)|쓰기도 전/.test(t))&&(!shape||L.filter(r=>r.shape).every(r=>/^(?:#|\[.*\]$)|[:：]\s*[-—]$/.test(r.s))))return keep('미작성·실패 신호','no_record');
+          const isolated=framed(t,L,H,open,role,x.request||'');
+          if(isolated)return isolated;
+          if(x.incomplete)return keep('응답 미완성');
           const z=B.analyze(lines,role);
           for(const v of z.removed)spans.push([v.start,v.end,v.reason]);
           const cut=(a,b,reason)=>{
@@ -8856,6 +8936,7 @@ function parse(field,known){
           if(a<0)return keep('제어만 존재');
           for(let i=0;i<a;i++)cut(i,i,'외부 제어 문구');
           if(!open)for(let i=b+1;i<n;i++)cut(i,i,'외부 제어 문구')
+          transitions(L,cut);
           const A=L[a],Z=L[b],next=L[a+1],prev=L[b-1];
           const head=s=>/^(?:\x60{3}|~{3}|>|#{1,6} |[📅📱📖▹@]|[\w가-힣 ]{1,32}귀하|[^\s]{1,12}의 (?:노트북|휴대폰)|.{1,20}(?:보고서|게시판|복구 센터|기록 보기|조사 ·|현황|세포:|스케줄)|\*\*📱|✉|[─━]{2})/.test(s);
           {
@@ -8943,6 +9024,7 @@ function parse(field,known){
       }
       // Only trim complete outer control lines, never inline comments or quoted examples.
       function control(s){
+        if(/^<!--\s*(?:대화|응답|장면)\s*출력\s*(?:중지|금지)\s*-->$/.test(s))return true;
         if(/^\[(?:AI|OOC)\s*[:：]\s*(?:이\s*(?:주석|지시문)은?\s*)?(?:출력\s*금지|출력하지\s*(?:말\s*것|마세요|않음))[.!]?\]$/i.test(s)||
           /^<!--\s*(?:숨김|(?:scene|control|system|ooc)\s*:[^<>]*)\s*-->$/i.test(s))return true;
         if(!/^\[\/\/\]\s*:\s*#\s*\(.*\)$/.test(s))return false;
@@ -8976,7 +9058,7 @@ function parse(field,known){
         const raw=reason=>({decision:'preserve',role:'general',why:[reason],hints:[],review:true,
           spans:parts.map((p,part)=>({part,start:0,end:p.text.length})),excluded:[]});
         try{
-          if(!parts.length||parts.some(p=>!p.text.trim())||row.incomplete)return raw('응답 미완성');
+          if(!parts.length||parts.some(p=>!p.text.trim()))return raw('응답 미완성');
           if(parts.reduce((n,p)=>n+p.text.length,0)>200000)return raw('긴 응답 보호');
           if(gaps&&(gaps.length!==parts.length-1||gaps.some(g=>!['','\r','\n','\r\n'].includes(g))))return raw('조각 경계 불일치');
           let text='';
@@ -8987,7 +9069,7 @@ function parse(field,known){
           });
           if(text.length>200000||text.split(/\r\n?|\n/).some(l=>l.length>8000))return raw('긴 응답 보호');
           if(!supported.has(type))type='general';
-          const v=RecordBody.analyze({response:text,type,request:row.request||''});
+          const v=RecordBody.analyze({response:text,type,request:row.request||'',incomplete:row.incomplete});
           if(!validate(text,v))return raw('범위 검증 실패');
           if(!v.excluded.length)return {...raw('원문 유지'),...v,role:v.role||'general'};
           let cursor=0;
@@ -9173,7 +9255,7 @@ function parse(field,known){
         }
         function structure(row,body){
           const {text,runs,source}=map(row,body);
-          if(!text.trim()||text.length>65536||row.incomplete||text.split(/\r\n?|\n/).length>1801)throw Error('제한');
+          if(!text.trim()||text.length>65536||row.incomplete&&!body.excluded.length||text.split(/\r\n?|\n/).length>1801)throw Error('제한');
           const v=DiaryTypeset.structure(text),lines=[],breaks=new Set();
           for(let i=1;i<runs.length;i++){
             const a=runs[i-1],b=runs[i];
@@ -9375,7 +9457,67 @@ function parse(field,known){
       // Reading offsets are UTF-16, without a synthetic join between replies.
       // Only adjacent retained spans can make one searchable string.
       const flow=(()=>{
+        // Use exactly the same emphasis syntax for painting and for the secondary
+        // text projection. Only consider a projected hit on a row that will style it.
+        function* emphasis(s){
+          if(/[\x60\\]|https?:\/\/|<[^>]+>/.test(s))return;
+          for(const m of s.matchAll(/(?<![*~])(\*\*|~~)(?![\s*~])([^*~\r\n]{1,200}?)(?<!\s)\1(?![*~])/gu)){
+            if(!/[\p{L}\p{N}]/u.test(m[2])||/^\d+$/.test(m[2])&&/\d/.test(s[m.index-1]||''))continue;
+            yield m
+          }
+        }
         function matches(row,v,query,first=false){
+          const direct=literalMatches(row,v,query,first);
+          const q=query.trim().toLowerCase();
+          if(!v?.excluded||!q||first&&direct.length||/[\r\n*~]/.test(q)||!row.parts.some(p=>/[*~]/.test(p.text))||row.parts.reduce((n,p)=>n+p.text.length,0)>200000)return direct;
+          const text=view(row,v).map(p=>p.text).join('');
+          if(text.length>65536||!/\*\*|~~/.test(text))return direct;
+          const extra=[];
+          let allowed;
+          function accepts(start){
+            if(!allowed){
+              allowed=new Set();
+              try{
+                const d=info.analyze(row,row.bodyType||v.role,v);
+                if(!d||d.error)return false;
+                const p=plan(text,d);
+                for(const g of p.groups)if(['text','quote','heading','list','check','field'].includes(g.kind))
+                  for(let i=g.i;i<g.end;i++)if(!p.rows[i].split)allowed.add(p.rows[i].start)
+              }catch{return false}
+            }
+            return allowed.has(start)
+          }
+          for(const line of text.matchAll(/[^\r\n]+/g)){
+            const s=line[0],base=line.index;
+            if(!/\*\*|~~/.test(s))continue;
+            let cursor=0,plain='';
+            const map=[];
+            const append=(a,b)=>{
+              plain+=s.slice(a,b);
+              for(let j=a;j<b;j++)map.push(j)
+            };
+            for(const m of emphasis(s)){
+              append(cursor,m.index);
+              cursor=m.index+m[0].length;
+              append(m.index+2,cursor-2)
+            }
+            if(!cursor)continue;
+            append(cursor,s.length);
+            if(!plain.toLowerCase().includes(q))continue;
+            for(const [i,j] of literalMatches({parts:[{text:plain}]},null,q)){
+              const a=map[i],b=map[j-1]+1;
+              if(b-a===j-i||!accepts(base))continue;
+              const hit=[base+a,base+b];hit.formatted=true;extra.push(hit);
+              if(first)return extra
+            }
+          }
+          if(!extra.length)return direct;
+          const joined=[];
+          for(const hit of direct.concat(extra).sort((a,b)=>a[0]-b[0]))
+            if(!joined.length||joined.at(-1)[1]<=hit[0])joined.push(hit);
+          return joined
+        }
+        function literalMatches(row,v,query,first=false){
           const hits=[],q=query.trim().toLowerCase();
           if(!q)return hits;
           let offset=0,buffer='',prev;
@@ -9415,6 +9557,9 @@ function parse(field,known){
         function classify(r){
           const {s,t,tags}=r;
           if(r.split||!t)return t?'literal':'blank';
+          if(/^(?:[-*•]\s*)?\[\d{1,2}:\d{2}\]\s+\S/.test(t)&&!/[│┃║⠁-⣿]|\S(?: {3,}|\t)\S/.test(t))return 'text';
+          if(/^(?:[-•ㄴ↳└]\s*)?\[[^\]]{1,30}\]\s*[:：]\s*\S/u.test(t)&&
+             !/[│┃║⠁-⣿]|\S {3,}\S/.test(t))return 'text';
           if(/^(?:[-=─━═]){5,}$/.test(t)&&new Set(t).size===1&&!r.protected)return 'rule';
           if(!/^(?:https?:\/\/|!\[|└\s)/i.test(t)&&
              (r.protected||tags.some(x=>/그림|좌우 배치|다중 열/.test(x))||
@@ -9443,6 +9588,10 @@ function parse(field,known){
           const code=new Map(d.nodes.filter(n=>n.kind==='코드 구역').map(n=>[n.line,n]));
           const pipe=t=>/^\|[^|]*\|.*\|$/.test(t);
           function group(kind,i,end,reason,extra={}){
+            const previous=groups.at(-1);
+            if(kind==='art'&&previous?.kind==='art'&&previous.end===i&&!rows[i].boundary&&!rows[i].split){
+              previous.end=end;return end
+            }
             const g={kind,i,end,reason,...extra};
             groups.push(g);return end
           }
@@ -9452,16 +9601,23 @@ function parse(field,known){
               const a=rows[i],t=a.t,m=t.match(fence);
               if(m){
                 const c=code.get(i),end=Math.min(limit,c?.until||limit);
-                const label=m[2].trim(),sub=rows.slice(i+1,end-1);
-                const risky=inside||!c?.closed||c.until>limit||a.split||!sub.some(r=>r.t)||
+                const label=m[2].trim(),sub=rows.slice(i+1,c?.closed?end-1:end);
+                const system=/^(?:PC|컴퓨터|desktop)$/i.test(label)&&
+                  sub.some(r=>/^\[?(?:OS|운영체제)\s*[:：]/i.test(r.t))&&
+                  sub.some(r=>/^\[?(?:User|사용자|계정)\s*[:：]/i.test(r.t))&&
+                  sub.some(r=>/[A-Z]:\\|📂|📧|검색 기록|search history/i.test(r.t));
+                const conversation=sub.some(r=>/^\[?댓글|조회\s*\d|[♥❤].*💬|좋아요\s*\d/.test(r.t))&&
+                  sub.filter(r=>/^(?:[-•ㄴ↳└]\s*)?\[[^\]]{1,30}\]\s*[:：]/.test(r.t)).length>=2;
+                const recover=c&&!c.closed&&end===rows.length&&(system||conversation);
+                const risky=inside||!c?.closed&&!recover||c.until>limit||a.split||!sub.some(r=>r.t)||
                   /^(?:js|javascript|ts|typescript|py|python|html|css|xml|svg|java|c\+*|c#|diff|json|sh|bash|sql|yaml|toml|rust|go|php|ruby|jsx|tsx)$/i.test(label)||
                   sub.some(r=>r.split||r.boundary||fence.test(r.t)||source.test(r.t));
                 if(risky){i=group('code',i,end,'소스·중첩·미완성 또는 경계 보호');continue}
-                const format=/^(text|plaintext)$/i.test(label)&&sub.some(r=>/^(?:#{1,6} |[-•] |\|.*\||[\p{L} ]{1,15}[:：] )/u.test(r.t));
+                const format=system||/^(text|plaintext)$/i.test(label)&&sub.some(r=>/^(?:#{1,6} |[-•] |\|.*\||[\p{L} ]{1,15}[:：] )/u.test(r.t));
                 group('fence',i,i+1,format?'형식 표지와 내부 문서 구조 일치':label?'정보행 보존':'시작 경계',
                   {skip:!label||format,marker:m[1].length});
-                range(i+1,end-1,true);
-                i=group('fence',end-1,end,'닫힘 확인',{skip:true});continue
+                range(i+1,recover?end:end-1,true);
+                i=recover?end:group('fence',end-1,end,'닫힘 확인',{skip:true});continue
               }
               if(pipe(t)){
                 let j=i+1;while(clear(j)&&pipe(rows[j].t))j++;
@@ -9528,18 +9684,23 @@ function parse(field,known){
               const match=hits[h],mark=match&&match[0]<=pos;
               const e=Math.min(end,match?(mark?match[1]:match[0]):end);
               let target=parent;
-              if(mark){
-                if(style==='syntax'){parent.classList.add('mb-reveal');hidden-=s.length;style=null}
+              if(mark&&!(match.formatted&&style==='syntax')){
+                  if((style==='syntax'||style==='address')&&!match.formatted){
+                    parent.classList.add('mb-reveal');if(style==='syntax')hidden-=s.length;style=null
+                  }
                 target=add(parent,'hit','mark');target.dataset.hit=h
               }
               target.append(doc.createTextNode(text.slice(pos,e)));pos=e
             }
           }
           function inline(el,s){
-            if(/[\x60\\]|https?:\/\/|<[^>]+>/.test(s))return put(el,s);
+            const image=s.match(/^(\s*!\[)([^\[\]\r\n]{0,150})(\]\(https?:\/\/[^\s<>()]+\)\s*)$/i);
+            if(image){
+              put(el,image[1],'syntax');if(image[2])put(el,image[2],'alt');else add(el,'alt');
+              put(el,image[3],'address');return
+            }
             let at=0;
-            for(const m of s.matchAll(/(?<![*~])(\*\*|~~)(?![\s*~])([^*~\r\n]{1,200}?)(?<!\s)\1(?![*~])/gu)){
-              if(!/[\p{L}\p{N}]/u.test(m[2])||/^\d+$/.test(m[2])&&/\d/.test(s[m.index-1]||''))continue;
+            for(const m of emphasis(s)){
               put(el,s.slice(at,m.index));put(el,m[1],'syntax');
               put(el,m[2],m[1]==='**'?'bold':'strike');put(el,m[1],'syntax');
               at=m.index+m[0].length
@@ -9852,7 +10013,7 @@ function parse(field,known){
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.8.4',minReader:'0.8.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.8.5',minReader:'0.8.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -14489,7 +14650,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.8.4',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.8.5',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -15053,7 +15214,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.8.4',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.8.5',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -15132,6 +15293,9 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         .mb-flow{container-type:inline-size;--mb-accent:var(--v);--mb-line:var(--line);--mb-tint:color-mix(in srgb,currentColor 5%,transparent)}
         .mb-flow>span,.mb-line{display:block;min-width:0}
         .mb-flow .mb-syntax:not(.mb-reveal),.mb-flow .mb-break{display:none}
+        .mb-flow .mb-address:not(.mb-reveal){display:none}
+        .mb-flow .mb-alt{font-size:.9em;color:var(--mb-accent);overflow-wrap:anywhere}
+        .mb-flow .mb-alt:empty:before{content:'▧'}
         .mb-flow .mb-reveal{color:var(--mb-accent)}
         .mb-flow .mb-heading{font-size:1.24em;font-weight:750;line-height:1.5;margin:1.1em 0 .4em;letter-spacing:-.025em}
         .mb-flow .mb-heading:first-child,.mb-flow .mb-blank+.mb-heading{margin-top:0}
@@ -15223,7 +15387,11 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }
       function captureLine(m,el,key){
         const view=el.mbView;
-        if(!view||!el.clientHeight||el.scrollTop<2)return m.anchors?.delete(key);
+        if(view&&view.settled===el.scrollTop)return;
+        if(!view||!el.clientHeight||el.scrollTop<2){
+          if(view)view.settled=el.scrollTop;
+          return m.anchors?.delete(key)
+        }
         if(!view.lines.length)return;
         const top=el.getBoundingClientRect().top+el.clientTop;
         const lines=view.lines;
@@ -15245,18 +15413,26 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           const rect=glyph(line,i);
           if(rect&&i>0){char=i;y=rect.top-top}
         }
+        view.settled=el.scrollTop;
         const anchors=m.anchors??=new Map();
         anchors.delete(key);
         if(anchors.size>=40)anchors.delete(anchors.keys().next().value);
-        anchors.set(key,{at:line.dataset.at,char,y,stamp:view.stamp,end:el.scrollHeight-el.clientHeight-el.scrollTop<2})
+        anchors.set(key,{at:line.dataset.at,char,y,stamp:view.stamp,layout:view.sizeKey,scroll:el.scrollTop,end:el.scrollHeight-el.clientHeight-el.scrollTop<2})
       }
       function restoreLine(m,el,key){
         const a=m.anchors?.get(key);
         if(!a||a.stamp!==el.mbView?.stamp)return;
+        snapshotWidth(el);
+        if(a.layout===el.mbView.sizeKey&&!a.end){
+          el.scrollTop=a.scroll;
+          el.mbView.settled = el.scrollTop;return
+        }
         const line=el.querySelector('[data-at="'+a.at+'"]');
         if(!line)return;
         const rect=a.char&&glyph(line,a.char)||line.getBoundingClientRect();
-        el.scrollTop=a.end?el.scrollHeight:el.scrollTop+rect.top-el.getBoundingClientRect().top-el.clientTop-a.y
+        el.scrollTop=a.end?el.scrollHeight:el.scrollTop+rect.top-el.getBoundingClientRect().top-el.clientTop-a.y;
+        el.mbView.settled=el.scrollTop;
+        snapshotWidth(el)
       }
       function goHit(el,n){
         const view=el.mbView;
@@ -15505,7 +15681,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           while(job.at<rows.length){
             const r=rows[job.at++];
             if(contains(title(r))||contains(r.diary?.title)||
-              ((r.parts.length>1||r.parts.some(p=>contains(p.text)))&&P.flow.matches(r,m.read(r,r.bodyType),q,true).length))job.ids.add(r.q);
+              ((r.parts.length>1||r.parts.some(p=>contains(p.text)||/\*\*|~~/.test(p.text)))&&P.flow.matches(r,m.read(r,r.bodyType),q,true).length))job.ids.add(r.q);
             if(performance.now()>=end)break
           }
           job.pending=job.at<rows.length;
@@ -15633,7 +15809,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const z=st.style,small=layer.clientWidth<=800;
         box.className=z.paper===3?'dark':'';
         for(const [k,v] of Object.entries({font:z.font?'Batang,serif':'inherit',size:z.size+'px',pad:(small?4+z.pad*4:10+z.pad*6)+'px',lh:1.3+.13*z.lh,gap:(z.gap-1)*.32+'em',paper:['#ffffff','#f2efff','#eaf5ff','#202233'][z.paper]}))box.style.setProperty('--'+k,v);
-        m.width=layer.clientWidth;
+        m.width=layer.clientWidth;m.height=layer.clientHeight;
         if(p==='audit')formattedReview(m);
         const article=find('article');
         if(article){
@@ -15646,8 +15822,12 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
             if(article.mbView?.count)goHit(article,0);else article.scrollTop=0;
             m.jump=false;m.currentMatch=key
           }else restoreLine(m,article,key);
+          if(article.mbView){
+            snapshotWidth(article);
+            if(article.mbView.settled==null)captureLine(m,article,key)
+          }
           article.onscroll=()=>{
-            if(!article.isConnected||layer.inert||m.width!==layer.clientWidth)return;
+            if(!article.isConnected||layer.inert||m.width!==layer.clientWidth||m.height!==layer.clientHeight)return;
             position(m,article);clearTimeout(m.timer);m.timer=setTimeout(()=>rememberPlace(m),360)
           }
         }
@@ -15664,13 +15844,36 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       function position(m,el){
         const y=Math.min(1,Math.max(0,el.scrollTop/Math.max(1,el.scrollHeight-el.clientHeight)));
         (m.offsets??=new Map()).set(positionKey(m),y);
-        if(!m.raw)captureLine(m,el,positionKey(m));
+        if(!m.raw&&m.width===layer.clientWidth&&m.height===layer.clientHeight)captureLine(m,el,positionKey(m));
         return y
+      }
+      function snapshotWidth(el){
+        const view=el.mbView,page=el.querySelector('.page');
+        view.pageWidth=page.getBoundingClientRect().width;
+        const style=getComputedStyle(page.querySelector('.prose'));
+        view.breaks=style.wordBreak;
+        view.sizeKey=JSON.stringify([view.pageWidth,style.fontSize,style.fontFamily,style.lineHeight,style.wordBreak,
+          style.getPropertyValue('--gap'),style.getPropertyValue('--pad'),!!page.querySelector('details[open]')])
+      }
+      // A scroll and a resize can be delivered in either order. If the user
+      // moved before the old scroll event arrived, measure once at the previous
+      // line width. Ignore clamping by a shorter intermediate layout.
+      function pendingLine(m,el){
+        const v=el.mbView,y=el.scrollTop;
+        if(!v.pageWidth||v.settled===y||!y||y>=el.scrollHeight-el.clientHeight-1)return;
+        const page=el.querySelector('.page'),body=page.querySelector('.prose');
+        page.style.width=v.pageWidth+'px';body.style.wordBreak=v.breaks;
+        try{captureLine(m,el,positionKey(m))}
+        finally{page.style.removeProperty('width');body.style.removeProperty('word-break')}
       }
       function resize(){
         const m=ctx();
         if(layer.inert||m?.page!=='list'||st.settings||st.pick)return false;
-        if(m.width!==layer.clientWidth)show();
+        if(m.width!==layer.clientWidth||m.height!==layer.clientHeight){
+          const el=find('article');
+          if(el?.mbView)pendingLine(m,el);
+          clearTimeout(m.timer);show()
+        }
         return true
       }
       function rememberPlace(m=ctx()){

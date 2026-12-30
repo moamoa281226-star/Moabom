@@ -585,6 +585,41 @@ async function checkArchive(){
      assert(!result.reason,result.reason);assert.equal(root.textContent,text);
      return {visible:root.visible,layout,hits,kinds:layout.groups.map(x=>x.kind)}
    };
+   const panel='~~~상태창\n위치: 산책로\n기분: 좋음\n소지품: 지도\n~~~\n';
+   const screen='~~~PC\n[OS: Spring]\n[User: Guest]\n📂 기록\n- 내용: 산책\n- 장소: 공원\n*';
+   const asset='~~~노트\n- 정산: 여행\n- 비용: 오천 원\n결론: 완료\n~~~\n';
+   const image='![장면](https://example.invalid/path)\n';
+   const body=(text,request='',incomplete=false)=>{
+     const row={q:'t',request,incomplete,parts:[{id:'a',text}]};
+     const v=P.inspect(row,'general');
+     assert.equal(row.parts[0].text,text);
+     return P.view(row,v).map(p=>p.text).join('')
+   };
+   for(const incomplete of [true,false]){
+     assert.equal(body(panel+image+screen,'',incomplete),screen);
+     assert.equal(body(panel+image+screen,'/상태창',incomplete),panel+image+screen)
+   }
+   assert.equal(body(asset+asset+panel+image+'*그는 산책로를 걸었다.*'),asset+asset);
+   assert.equal(body(panel),panel);
+   for(const request of ['/status','/캐릭터 상태','/상태 정보'])
+     assert.equal(body(asset+panel,request),asset+panel);
+   const mixed=panel.replace('소지품','이 장면의 중요한 근거입니다.\n소지품')+screen;
+   assert.equal(body(mixed),mixed);
+   assert.equal(body(panel+'별도 자료\n'+screen),panel+'별도 자료\n'+screen);
+   assert.equal(body(asset+panel+asset),asset+panel+asset);
+   assert.equal(body(asset+panel+'추가 결론: 이 부분도 기록입니다.'),asset+panel+'추가 결론: 이 부분도 기록입니다.');
+   const device=run(panel+image+screen);
+   assert(!device.visible.includes('~~~')&&!device.visible.includes('PC'));
+   assert(device.visible.includes('[OS: Spring]')&&device.visible.endsWith('*'));
+   for(const mark of ['**','~~']){
+     const line='🍃 오늘 '+mark+'호숫가'+mark+' 산책';
+     const result=run(line,'오늘 호숫가 산책');
+     assert.equal(result.visible,'🍃 오늘 호숫가 산책');
+     assert.equal(result.hits.length,1);assert(result.hits[0].formatted);
+     assert.deepEqual([...result.hits[0]],[3,line.length]);
+     assert.equal(run('~~~js\n'+line+'\n~~~','오늘 호숫가').hits.length,0);
+     assert.equal(run(line,mark+'호숫가').hits.length,1)
+   }
    const m=run('# 소식\r\n> 반가워요\n- [x] **산책** ~~어제~~\n이름: 봄');
    assert.deepEqual(m.kinds,['heading','quote','check','field']);
    assert.equal(m.visible,'소식\r\n반가워요\n- [x] 산책 어제\n이름: 봄');
