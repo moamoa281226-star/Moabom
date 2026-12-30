@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.8.6
+// @version      0.8.7
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.8.6', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.8.7', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -7868,7 +7868,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.8.6',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.8.7',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8797,7 +8797,7 @@ function parse(field,known){
       const RecordBody=(()=>{
         'use strict';
         const B=common;
-        const version='0.8.5.1';
+        const version='0.8.7.1';
         const families={phone:'device',pc:'device',chat:'chat',board:'post',sns:'post',doc:'document',report:'document',letter:'letter'};
         const tests={
           device:[/배터리|알림|통화|노트북|컴퓨터|비행기 모드|desktop|mobile|모니터|프린터|편집기|검색\s*기록|갤러리|📱/i,/충전|저장|복구|화면|잠금|대기열|파일|폴더|메일|메모|메시지|시각|노트|🔋/],
@@ -8834,7 +8834,7 @@ function parse(field,known){
         }
         // A complete outer panel can be proved independently of the last fence.
         // Never infer the end of an open record, or cut through a retained block.
-        function framed(t,L,H,open,role,request){
+        function framed(t,L,H,open,role,request,incomplete){
           const label=/^(?:상태\s*(?:창|패널|정보)|유저\s*정보|캐릭터\s*상태|status(?:\s*(?:window|panel))?)$/i;
           const blocks=[];
           let start=-1;
@@ -8877,12 +8877,68 @@ function parse(field,known){
               hi=L[prev.b].next;why.push('완결 기록 뒤 상태 패널과 외부 장면')
             }
           }
-          if(lo||hi<t.length){
+          // Finish both edges independently. A proved leading panel must not bypass
+          // control-line removal on the opposite edge. Never edit the source buffer.
+          const before=L.slice(0,first.a),after=L.slice(last.b+1);
+          const code=b=>/^(?:js|javascript|html|css|md|markdown|py|python|json|sh|bash|xml|sql|yaml|diff)$/i.test(b.name);
+          const sceneAction=r=>scene(r)&&/화면|전원|모니터|기기|전화기|컴퓨터|마우스|고개|문을|발걸음|시선|종이|서랍|주머니|편지지|노트북|키보드/.test(r.s);
+          const boundary=rows=>rows.length>0&&rows.length<=24&&rows.some(r=>!r.ctl)&&
+            rows.every(r=>r.ctl||visual(r)||scene(r))&&
+            (rows.some(r=>r.ctl||narrator(r.s))&&(!rows.some(scene)||rows.some(sceneAction))||
+             rows.some(sceneAction)&&rows.some(r=>r.image));
+          const extra=/부록|별지|첨부|이미지\s*(?:모음|목록)|해설자\s*(?:기록|모음)|주석\s*(예시|자료)|코드\s*(예시|설명)/.test(request);
+          if(!extra){
+            if(!lo&&first.solid&&!code(first)&&boundary(before)){
+              lo=L[first.a].start;why.unshift('기록 앞 독립 장면과 제어')
+            }
+            if(hi===t.length&&last.solid&&last.closed&&!code(last)&&boundary(after)){
+              hi=L[last.b].next;why.push('완결 기록 바깥 장면과 제어')
+            }
+            // Inside an unfinished block require a blank separator and an explicit
+            // generation directive. Preserve quoted examples and ordinary notes.
+            const tail=L.at(-1),prior=L.at(-2);
+            if(open&&last.solid&&!code(last)&&prior&&control(tail.s)&&
+               /(?:\b(?:never|do not|must not|avoid|ooc)\b|출력\s*(?:금지|중지)|묘사하지|서술하지|작성\s*지침)/i.test(tail.s)&&
+               /^[ \t]*[\r\n]/.test(t.slice(prior.next,tail.start))&&!/예시|주석|인용|example|sample/i.test(prior.s)){
+              const prev=L.at(-3);
+              // An unfinished log needs stronger evidence than a closed record:
+              // a device log, a separated shutdown action AND a terminal directive.
+              const shutdown=prev&&sceneAction(prior)&&/컴퓨터|모니터|노트북|전원|화면/.test(prior.s)&&
+                /꺼버|꺼졌|껐|끄고|종료했|닫았다/.test(prior.s)&&/^[ \t]*[\r\n]/.test(t.slice(prev.next,prior.start))&&
+                /^(?:pc|computer|휴대폰|스마트폰|노트북|phone)$/i.test(last.name)&&
+                /(?:\bOS\s*:|Windows|검색\s*기록|바탕\s*화면|배터리|통화\s*기록)/i.test(t.slice(L[last.a].start,prev.next))&&
+                !/메모|인용|번역|쪽지|대사|기록\s*내용/.test(prev.s);
+              hi=shutdown?prev.next:prior.next;
+              if(shutdown)why.push('기기 기록 밖 독립 종료 동작');
+              why.push('미완성 기록 끝 독립 작성 지침')
+            }
+          }
+          // A wrapper may be followed by a legitimate postscript. Only drop
+          // trailing directives there, never the postscript itself.
+          if((lo||incomplete&&last.solid&&!code(last))&&hi===t.length&&!open&&after.at(-1)?.ctl){
+            const row=L.findLast(r=>!r.ctl);
+            hi=row.next;why.push('기록 뒤 제어 문구')
+          }
+          const gaps=[];
+          for(let j=1;!extra&&j<blocks.length;j++){
+            const u=blocks[j-1],v=blocks[j];
+            if(!u.solid||!v.solid||!u.closed||code(u)||code(v))continue;
+            const gap=L.slice(u.b+1,v.a);
+            if(gap.length&&gap.every(r=>r.ctl)){
+              gaps.push([L[u.b].next,L[v.a].start,'기록 사이 독립 제어'])
+            }
+          }
+          if(lo||hi<t.length||gaps.length){
             if(hi<=lo)return;
             if(lo)excluded.push([0,lo,why[0]]);
+            const ranges=[];
+            let cursor=lo;
+            for(const gap of gaps){ranges.push([cursor,gap[0]]);excluded.push(gap);cursor=gap[1]}
+            ranges.push([cursor,hi]);
             if(hi<t.length)excluded.push([hi,t.length,why.at(-1)]);
+            if(gaps.length)why.push('기록 사이 독립 제어');
             if(open)why.push('미완성 기록 끝까지 보존');
-            return {version,decision:'extract',review:open,ranges:[[lo,hi]],excluded,why,hints:H,role}
+            return {version,decision:'extract',review:open,ranges,excluded,why,hints:H,role}
           }
         }
         // Restrict scene transitions to top-level rows with corroborating cues.
@@ -8923,7 +8979,7 @@ function parse(field,known){
           const first=L[0],last=L[n-1],shape=L.filter(r=>r.shape&&!r.panel&&!r.ctl).length;
           const strong=H.length>0||shape>=3||count>0;
           if(!count&&n<=10&&(/미작성|기록이 없|전송하지 못|대화가 없|생성할 수 없|아무것도 .{0,8}않았|(?:내역|기록).{0,9}(?:지워졌|볼 수 없)|쓰기도 전/.test(t))&&(!shape||L.filter(r=>r.shape).every(r=>/^(?:#|\[.*\]$)|[:：]\s*[-—]$/.test(r.s))))return keep('미작성·실패 신호','no_record');
-          const isolated=framed(t,L,H,open,role,x.request||'');
+          const isolated=framed(t,L,H,open,role,x.request||'',x.incomplete);
           if(isolated)return isolated;
           if(x.incomplete)return keep('응답 미완성');
           const z=B.analyze(lines,role);
@@ -10013,7 +10069,7 @@ function parse(field,known){
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.8.6',minReader:'0.8.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.8.7',minReader:'0.8.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -14650,7 +14706,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.8.6',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.8.7',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -15214,7 +15270,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.8.6',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.8.7',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -15462,12 +15518,219 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           .desktop .opening{display:none}
         }
       `;
+      css.textContent+="/* Shared destination controls */\n.has-look .looks{color:var(--v);font-weight:700;gap:5px}\n.looks svg:last-child{width:15px}\n.look-menu{position:absolute;z-index:5;right:12px;top:62px;max-height:calc(100% - 74px);width:min(324px,100% - 24px);padding:8px 16px 16px;border:1px solid var(--line);border-radius:17px;box-shadow:0 10px 42px #24244338;background:var(--bg)}\n.look-menu .row{min-height:46px;justify-content:space-between}\n.look-menu label{font-size:14px;font-weight:600;cursor:pointer}\n.look-menu label:has(input){justify-content:flex-start}\n.look-menu select{background:var(--soft);padding:7px;border:1px solid var(--line);border-radius:8px}\n.look-menu input{width:18px;height:18px;accent-color:var(--v)}\n.look-menu small{display:block;margin-block:6px}\n.look-menu .tint{width:100%;margin-top:6px}\n.looks-choice{display:flex;gap:8px;margin:3px 0 12px}\n.looks-choice button{flex:1;border:1px solid var(--line);padding:9px 2px;flex-direction:column;font-size:14px}\n.looks-choice button[aria-pressed=true]{border-color:var(--v);background:var(--pale);color:var(--v)}\n.looks-choice svg{width:26px;height:26px}\n.look-tip{display:flex;align-items:center;justify-content:center;gap:6px;font-size:0;padding-top:10px}\n.look-tip button{font-size:13px;min-height:38px;flex:1;padding:0 4px;background:var(--bg);border:1px solid var(--line);border-radius:8px}\n.look-tip button:first-child{border-color:var(--v);color:var(--v);background:var(--pale)}\n.look-tip svg{width:16px}\n@container(max-width:800px){\n  .desktop .opening{--cap:54px}\n  .has-look header{height:54px;padding:0 8px;gap:2px}\n  .has-look header .exit{margin-left:4px}\n  .has-look header .exit:before{display:none}\n  .has-look header .exit svg{display:block}\n  .look-menu{top:50px;max-height:calc(100% - 60px)}\n}\n@container(max-width:420px){\n  .has-look header .room,.looks svg:last-child{display:none}\n  .has-look header button{min-width:40px;padding-inline:6px}\n}\n";
+      const skins=`
+        /* Only chrome is themed. Text metrics, paper, coordinates and scroll owners belong to the reader. */
+        .skin-diary{--tone:#755097;--wash:#e2d5f3;--foil:#f5bc9c}
+        .skin-letter{--tone:#a24548;--wash:#f6e7d8;--foil:#6c93af}
+        .skin-doc{--tone:#80542c;--wash:#ecdec2;--foil:#d69947}
+        .skin-phone{--tone:#365a99;--wash:#d8eaff;--foil:#89cacf}
+        .skin-chat{--tone:#17625d;--wash:#ceebe4;--foil:#99cfa7}
+        .skin-board{--tone:#235cb1;--wash:#e2ebfc;--foil:#80acf3}
+        .skin-sns{--tone:#944468;--wash:#f4deeb;--foil:#f1a46e}
+        .skin-report{--tone:#903658;--wash:#efd9df;--foil:#c58b6b}
+        .skin-general{--tone:#5950a0;--wash:#eae8fc;--foil:#b2c7ff}
+        #app.folio{--quick:.23s;--intro:1.85s;--v:var(--tone);--pale:color-mix(in srgb,var(--wash) 66%,white);--edge:color-mix(in srgb,var(--tone) 26%,var(--bg,white));--sheet:var(--bg,white);--soft:color-mix(in srgb,var(--wash) 31%,white);--light:var(--pale);--display:inherit;--tracking:-.03em}
+        #app.folio.dark{--v:color-mix(in srgb,var(--wash) 80%,var(--tone));--pale:color-mix(in srgb,var(--tone) 38%,#21212f);--wash-dark:color-mix(in srgb,var(--tone) 48%,#161722);--soft:#27293a;--edge:#545777}
+        .folio main{background:var(--wash-dark,var(--wash));padding:16px;gap:14px}
+        .folio main>aside,.folio main>section{border:1px solid var(--edge);border-radius:16px;box-shadow:0 3px 6px #3123410c;overflow:hidden}
+        .folio .tools h2,.folio .over{display:flex;align-items:center;gap:8px;letter-spacing:var(--tracking);font-family:var(--display);color:var(--v)}
+        .folio .tools h2{font-size:19px}
+        .folio .tools h2 small{margin-left:0}
+        .folio .over svg{width:17px;height:17px}
+        .folio .item{gap:12px;border-radius:10px}
+        .folio .item.current{background:var(--pale);box-shadow:inset 3px 0 var(--v);color:var(--v)}
+        .folio .item>svg{display:none}
+        .folio .seal,.folio .crest{display:grid;place-items:center;flex:none;color:var(--v)}
+        .folio .crest{width:34px;height:34px;background:var(--sheet);border-radius:11px}
+        .folio .seal{width:39px;height:39px;background:var(--sheet);border:1px solid var(--edge);border-radius:11px}
+        .folio .seal svg,.folio .crest svg,.folio .crest img{width:22px;height:22px;color:inherit}
+        .folio .title{border-bottom:1px solid var(--edge);padding-bottom:12px}
+        .folio .title .actions button{color:var(--v)}
+        /* Ring spine, alternating tabs and ribbon stay outside the scrolling page. */
+        .skin-diary main{position:relative;border:6px solid #9176b6;padding:8px 9px;gap:0;background:linear-gradient(100deg,#cfbbe4,#b79bcf)}
+        .skin-diary main>aside,.skin-diary main>section{border-radius:9px;box-shadow:0 3px 0 #e8e2ed,0 5px 0 #c3aecf}
+        .skin-diary main>section{position:relative;padding-left:15px}
+        .skin-diary main>section:before{content:"";position:absolute;inset:8% auto 8% 0;width:15px;pointer-events:none;background:repeating-linear-gradient(transparent 0 calc(6% - 4px),#79698e calc(6% - 4px),#fff calc(6% - 2px),#93879f calc(6% + 2px),#52465e calc(6% + 3px),transparent calc(6% + 4px) 12%),radial-gradient(circle at 72% 50%,#584d69 4px,transparent 5px) 0 0/100% 12%}
+        .skin-diary main>section:after{content:"";z-index:1;position:absolute;right:9%;top:0;width:15px;height:22px;clip-path:polygon(0 0,100% 0,100% 100%,50% 72%,0 100%);background:#df8098;pointer-events:none}
+        .skin-diary :is(.entry,.item){border-radius:3px 15px 15px 3px;border-left:6px solid #baa9e5;border-bottom:1px dotted #9882bd57}
+        .skin-diary :is(.entry,.item):nth-child(3n+2){border-left-color:#eda6b4}
+        .skin-diary :is(.entry,.item):nth-child(3n){border-left-color:#7ec8c4}
+        .collectionNav .looks{margin-left:auto}
+        .collectionNav~.look-menu{--bg:white;--soft:#f8f7ff;--pale:#eeebff;top:47px;overflow:auto}
+        .collectionNav~.look-menu button{font-size:14px}
+        .skin-letter main{background:repeating-linear-gradient(135deg,#88634209 0 1px,transparent 1px 6px),var(--wash-dark,var(--wash))}
+        .skin-letter .item{border:1px solid var(--edge);background:var(--sheet);margin-bottom:8px;border-radius:5px;position:relative}
+        .skin-letter .item:after{content:"";position:absolute;inset:4px 4px auto auto;width:16px;height:20px;background:radial-gradient(circle,var(--tone) 20%,var(--wash) 25%);outline:2px dotted var(--edge);opacity:.72}
+        .skin-letter .seal{border-radius:3px;background:linear-gradient(34deg,transparent 49%,var(--edge) 50%,transparent 54%),linear-gradient(-34deg,transparent 49%,var(--edge) 50%,transparent 54%),var(--pale);height:28px}
+        .skin-letter .seal svg{background:var(--tone);color:white;border-radius:50%;padding:3px;width:16px;height:16px}
+        .skin-letter main>section{border-radius:4px;border-top:5px solid transparent;border-image:repeating-linear-gradient(120deg,var(--tone) 0 15px,#fff 15px 28px,var(--foil) 28px 43px,#fff 43px 56px) 5 0 0}
+        .skin-letter .title h1,.skin-doc .title h1{font-family:Batang,serif}
+        .salute,.signature,.poster{font-weight:700;color:var(--v)}
+        .signature{text-align:right}
+        .afterword{border-top:1px dashed var(--edge);padding-top:.6em}
+        :is(.skin-doc,.skin-report) main>aside{border-radius:6px 18px 6px 6px;background:var(--pale)}
+        :is(.skin-doc,.skin-report) main>section{border-radius:3px;box-shadow:3px 3px var(--edge),6px 6px var(--sheet);border-top:6px solid var(--tone)}
+        :is(.skin-doc,.skin-report) .item{position:relative;background:var(--sheet);border:1px solid var(--edge);margin-top:10px;border-radius:0 9px 6px 6px}
+        .skin-doc .item:before{content:"";position:absolute;top:-7px;left:-1px;width:32%;height:6px;border-radius:6px 12px 0 0;background:var(--foil)}
+        .skin-doc .current:before{background:var(--tone)}
+        .skin-report .item{border-left:4px solid var(--foil)}
+        .skin-report .over{border:1px solid currentColor;padding:4px 9px;width:fit-content}
+        .skin-report .title{border-bottom:3px double var(--edge)}
+        .skin-phone main{background:linear-gradient(128deg,var(--wash-dark,var(--wash)),var(--pale))}
+        .skin-phone main>:is(aside,section){border:5px solid #313b57;border-radius:29px}
+        .skin-phone main>:is(aside,section):before{content:"";margin:7px auto 0;width:63px;height:7px;flex:none;background:#313b57;border-radius:9px}
+        .skin-phone .item,.skin-sns .item{background:var(--sheet);margin-bottom:7px;border-radius:17px}
+        .skin-chat .seal,.skin-sns .seal{border-radius:50%;background:var(--pale)}
+        .skin-chat .item,.skin-board .item{border-bottom:1px solid var(--edge)}
+        .skin-chat .title{border-radius:18px;padding:14px;background:var(--pale)}
+        .skin-chat .mb-flow .speech{display:block;width:fit-content;max-width:96%;margin-block:.5em;padding:.38em .8em;border-radius:3px 16px 16px;background:var(--pale);border:1px solid var(--edge)}
+        .skin-chat .speech.speaker-1{background:color-mix(in srgb,var(--foil) 17%,var(--paper))}
+        .skin-chat .speech.speaker-2{background:var(--paper)}
+        .receipt{font-size:.88em;color:var(--v)}
+        .skin-board main{gap:1px;padding:0;border-top:4px solid var(--tone)}
+        .skin-board main>:is(aside,section),.skin-board .item{border-radius:0;border-width:0 0 1px}
+        .skin-board .seal{border:none;background:none;width:24px}
+        .skin-board .title{border-bottom:2px solid var(--v)}
+        .folio .poster{padding:.55em .7em;background:var(--pale);border-radius:7px}
+        .folio :is(.comment,.reply){padding:.45em 0;border-top:1px solid var(--edge)}
+        .folio .reply{margin-left:1em;padding-left:.75em;border-left:2px solid var(--edge)}
+        .skin-sns .seal{border:2px solid var(--foil);box-shadow:0 0 0 2px var(--tone)}
+        .skin-sns .reader{border-top:4px solid var(--tone)}
+        .skin-sns .title .over{letter-spacing:.06em}
+        .skin-general main{gap:0;padding:0}
+        .skin-general main>:is(aside,section){border:0;border-radius:0}
+        @keyframes mb-cover{from{opacity:0;transform:perspective(500px) rotateY(-65deg)}to{opacity:1;transform:none}}
+        @keyframes mb-lift{from{opacity:.25;transform:translateY(22px)}to{opacity:1;transform:none}}
+        @keyframes mb-away{0%,80%{opacity:1}100%{opacity:0}}
+        @keyframes mb-paper{from{transform:translateY(50%) scale(.7);opacity:.2}to{transform:none;opacity:1}}
+        .folio .opening{position:absolute;inset:var(--cap,71px) 0 0;z-index:3;display:grid;place-content:center;justify-items:center;gap:12px;background:linear-gradient(140deg,var(--wash),var(--pale));animation:mb-away var(--intro) both}
+        .collectionNav~.opening{top:calc(45px + var(--diary-head,64px))}
+        .solo .collectionNav~.opening{top:45px}
+        @media(max-height:500px){.folio .arrival{padding:9px 18px;gap:8px}.folio .arrival i{display:none}.folio .opening{gap:6px}.arrival strong{font-size:17px}}
+        .arrival{display:grid;justify-items:center;background:white;border:1px solid var(--edge);padding:30px 36px;border-radius:18px;box-shadow:0 12px 34px #2d20311a;gap:18px;color:var(--tone);animation:mb-lift .38s both}
+        .arrival strong{font-size:24px;letter-spacing:var(--tracking)}
+        .arrival i{display:grid;place-items:center;width:66px;height:66px;border-radius:24px;background:var(--wash)}
+        .arrival i :is(svg,img){width:36px;height:36px}
+        .arrival .enter,.folio .omit{background:var(--tone);color:white;border-radius:30px;min-height:43px}
+        .folio .omit{background:white;color:var(--tone)}
+        .skin-phone .arrival{background:linear-gradient(155deg,#304685,#447b97);color:white;border:5px solid #263656;border-radius:31px}
+        .skin-phone .arrival i{background:#ffffff22}
+        .skin-phone .arrival .enter{background:white;color:#304685}
+        .skin-diary .arrival{background:#8264b1;color:white;border:2px dashed #d8c4fb;box-shadow:-10px 0 #675285,0 0 0 5px #8264b1,3px 10px #fff;border-radius:5px 16px 16px 5px;animation:mb-cover .5s both;transform-origin:left;margin-bottom:9px}
+        .skin-diary .arrival i{color:#715792}
+        .skin-letter .arrival{border-radius:3px;animation:mb-paper .4s both}
+        .folio:not(.still) .just-opened{animation:mb-lift var(--quick) both}
+        @keyframes mb-unseal{0%,15%{transform:translateY(0)}100%{transform:translateY(110%)}}
+        .skin-letter:not(.still) .just-opened article{animation:mb-paper .38s both}
+        .skin-letter:not(.still) .just-opened:after{content:"";position:absolute;inset:36% 0 0;pointer-events:none;background:linear-gradient(33deg,var(--wash) 48%,var(--edge) 49%,transparent 50%),linear-gradient(-33deg,var(--pale) 50%,var(--wash) 51%);clip-path:polygon(0 0,50% 40%,100% 0,100% 100%,0 100%);animation:mb-unseal .44s both}
+        .skin-letter:not(.still) .just-picked .seal{animation:mb-lift .38s both}
+        @container(max-width:800px){
+          .folio .opening{--cap:54px}
+          .folio main{padding:0;gap:0}
+          .folio main>:is(aside,section){border-radius:0;border:0;box-shadow:none}
+          .skin-letter main>section{border-top:4px solid transparent;border-image:repeating-linear-gradient(120deg,var(--tone) 0 12px,#fff 12px 21px,var(--foil) 21px 33px,#fff 33px 42px) 4 0 0}
+          :is(.skin-doc,.skin-report) main>section{border-top:4px solid var(--tone)}
+          .skin-phone main>:is(aside,section){border-radius:15px;border:2px solid #354762}
+          .skin-diary main{border-width:3px}
+          .skin-diary main>section{padding-left:9px}
+          .skin-diary main>section:before{width:10px}
+          .skin-diary main>section:after{display:none}
+          .folio .tools h2{font-size:17px;gap:4px}
+          .folio .item{gap:9px}
+          .collectionNav{padding:0 4px;gap:0}
+          .collectionNav button{font-size:13px;padding:0 5px}
+        }
+        @container(max-width:460px){.collectionNav button svg{display:none}.collectionNav{flex-wrap:nowrap}.collectionNav button{min-width:0;padding:0 6px;gap:0}}
+        @media(prefers-reduced-motion:reduce){.folio .opening{display:none}.folio .just-opened:after{display:none}.folio .just-opened,.folio .just-picked .seal,.folio .just-opened article{animation:none!important}}
+      `;
+      sheet.textContent+=skins;css.textContent+=skins;
       // Destination appearance is local UI state. Do not add it to the archive,
       // collection settings or body caches. An unidentified book gets session state.
       const appearance=(()=>{
+        const native=m=>m?.page==='diary';
+        const target=()=>native(ctx())?app:box;
+        const find=q=>target().querySelector(q);
+        const key=m=>native(m)?'diary':m.group;
+        // Static, bundled art only. Optional replacements are inline transparent images.
+        const artwork={};
         const themes=new Map([['pc',{id:'desktop',label:'PC',icon:'pc',decorate:desktop,opening:boot}]]);
+        Object.assign(paths,{
+          bubble:'M21 11a9 8 0 1 0-15 6L4 21l6-2a9 8 0 0 0 11-8ZM8 11h.1m3.9 0h.1m3.9 0h.1',
+          file:'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4',
+          report:'M8 5H4v16h16V5h-4M8 3h8v4H8zM7 14h3l2-4 2 7 1-3h2',
+          feed:'M3 4h18v16H3zM3 9h18M7 6.5h1M7 13h10m-10 3h6',
+          folder:'M2 6h8l2 2h10v12H2zM2 11h20'
+        });
+        for(const [id,label,glyph,action] of [
+          ['diary','일기장','book','표지 열기'],['letter','편지함','mail','편지함 열기'],
+          ['phone','휴대폰','phone','잠금 해제'],['doc','문서 보관함','folder','서류철 열기'],
+          ['chat','대화방','bubble','대화 목록 보기'],['board','게시판','list','게시판 열기'],
+          ['sns','피드','feed','피드 보기'],['report','보고서','report','보고서 열기'],
+          ['general','일반 기록','book','기록 열기']
+        ])themes.set(id,{id:'skin-'+id,label,icon:glyph,action,decorate:frame,opening:intro});
+        function art(id,glyph){
+          const src=artwork[id];
+          return /^data:image\/(?:png|webp);base64,[\w+/=]+$/.test(src)?
+            '<img alt="" src="'+src+'">':icon(glyph)
+        }
+        function frame(m){
+          const id=key(m),t=theme(m);
+          target().classList.add('folio');
+          if(native(m))return;
+          const title=find('.tools h2'),label=find('.over');
+          if(title)title.insertAdjacentHTML('afterbegin','<i class=crest>'+art(id,t.icon)+'</i>');
+          if(label)label.insertAdjacentHTML('afterbegin',icon(t.icon));
+          if(id==='general')return;
+          for(const item of box.querySelectorAll('.item')){
+            item.insertAdjacentHTML('afterbegin','<i class=seal aria-hidden=true>'+icon(id==='doc'?'file':t.icon)+'</i>')
+          }
+        }
+        function paint(m,root,d){
+          if(!active(m)||!d?.nodes)return;
+          const roles={
+            letter:{인사말:'salute',서명:'signature',추신:'afterword'},
+            chat:{메시지:'speech','읽음 표시':'receipt','시스템 안내':'receipt'},
+            board:{게시물:'poster',댓글:'comment','답글 후보':'reply'},
+            sns:{피드:'poster',게시물:'poster',댓글:'comment','답글 후보':'reply'}
+          }[key(m)];
+          if(!roles)return;
+          const tags=new Map(),speakers=new Map(),byNode=new Map();
+          for(const f of d.facts)if(f.role==='대화 참여자')byNode.set(f.parent,f.value);
+          for(const n of d.nodes){
+            const tag=roles[n.kind],at=d.lines[n.line]?.start;
+            if(!tag||at==null)continue;
+            const name=byNode.get(n.id);
+            if(name&&!speakers.has(name))speakers.set(name,speakers.size%3);
+            tags.set(at,name?'speech speaker-'+speakers.get(name):tag)
+          }
+          // Only annotate rendered text. Never move nodes or reconstruct dialogue.
+          for(const line of root.querySelectorAll('.mb-line')){
+            if(!line.parentElement.matches('.mb-text,.mb-field,.mb-list,.mb-heading,.mb-quote'))continue;
+            const tag=tags.get(+line.dataset.at);
+            if(tag)line.classList.add(...tag.split(' '));
+            else if(m.group==='sns'&&/^\s*(?:좋아요|조회|[♥❤💬])\s*[\d:：]/u.test(line.textContent))
+              line.classList.add('receipt')
+          }
+        }
+        function intro(m){
+          const id=key(m),t=theme(m),el=document.createElement('div');
+          el.className='opening welcome-card';
+          el.innerHTML='<div class=arrival><i>'+art(id,id==='phone'?'lock':t.icon)+'</i><strong>'+t.label+'</strong>'+
+            B('skipBoot',t.action,'next','enter')+'</div>'+B('skipBoot','건너뛰기','','omit');
+          if(native(m))el.style.setProperty('--diary-head',(find('header')?.offsetHeight||0)+'px');
+          target().append(el);
+          el.onanimationend=e=>{if(e.target===el)el.remove()};
+          setTimeout(()=>el.remove(),2600)
+        }
+        function bind(m,bar,opening){
+          load(m);
+          bar.insertAdjacentHTML('beforeend',control(m));
+          if(opening)app.append(opening);
+          start(m)
+        }
         const options={once:'처음에만 재생',always:'항상 재생',never:'재생 안 함'};
-        const theme=m=>m.page==='list'&&themes.get(m.group);
+        const theme=m=>(m.page==='list'||native(m))&&themes.get(key(m));
         const quiet=m=>m.look.still||!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         const active=m=>theme(m)&&m.look.mode==='theme';
         function load(m){
@@ -15490,7 +15753,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
             m.look.failed=true;
             const note=document.createElement('div');note.className='notice';note.setAttribute('role','status');
             note.textContent='보기 설정을 저장할 수 없어 이번에만 적용합니다.';
-            find('header').after(note)
+            (find('header')||find('.collectionNav'))?.after(note)
           }
         }
         function control(m){
@@ -15518,7 +15781,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
             (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'<small>기기의 동작 감소 설정을 따르고 있어요.</small>':'')+
             (!s.key?'<small>계정 미확인으로 이 방을 사용하는 동안만 기억해요.</small>':'')+
             (active(m)?B('again','첫 화면 다시 보기','refresh','tint',false,quiet(m)):'');
-          box.append(el);find('.looks').setAttribute('aria-expanded','true');
+          target().append(el);find('.looks').setAttribute('aria-expanded','true');
           el.querySelector('[aria-pressed=true]').focus({preventScroll:true})
         }
         function change(m,b){
@@ -15526,34 +15789,34 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           if(b.id==='playback'&&Object.hasOwn(options,b.value))m.look.play=b.value;
           if(b.id==='still'){
             m.look.still=b.checked;
-            box.classList.toggle('still',quiet(m));
+            target().classList.toggle('still',quiet(m));
             const replay=find('[data-a=again]');if(replay)replay.disabled=quiet(m)
           }
           save(m);return true
         }
         function run(m,force=false){
           const t=theme(m),s=m.look;
-          if(find('.opening')||!active(m)||quiet(m)||!force&&(s.play==='never'||s.play==='once'&&s.seen.includes(m.group)))return;
-          t.opening();
-          if(!s.seen.includes(m.group)){s.seen.push(m.group);save(m)}
+          if(find('.opening')||!active(m)||quiet(m)||!force&&(s.play==='never'||s.play==='once'&&s.seen.includes(key(m))))return;
+          t.opening(m);
+          if(!s.seen.includes(key(m))){s.seen.push(key(m));save(m)}
         }
         function stop(){
-          const node=find('.opening');
+          const node=box.querySelector('.opening')||app.querySelector('.opening');
           if(!node)return false;
           node.remove();return true
         }
         function start(m){
           const t=theme(m);
           if(!t)return;
-          box.classList.add('has-look');
+          target().classList.add('has-look');
           if(active(m)){
-            box.classList.add(t.id);
-            box.classList.toggle('still',quiet(m));
+            target().classList.add(t.id);
+            target().classList.toggle('still',quiet(m));
             t.decorate(m);
             if(m.entering)run(m)
           }
           if(m.entering)m.offer=!m.look.chosen&&!m.look.offered;
-          if(m.offer&&!m.look.chosen&&find('.tools')){
+          if(!native(m)&&m.offer&&!m.look.chosen&&find('.tools')){
             if(!m.look.offered){m.look.offered=true;save(m)}
             const tip=document.createElement('div');
             tip.className='look-tip';
@@ -15564,6 +15827,13 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           m.entering=false
         }
         function choose(m,v){
+          if(native(m)){
+            const changed=m.look.mode!==v;
+            m.look.mode=v;m.look.chosen=true;
+            draw();save(m);
+            if(changed&&active(m))run(m);
+            find('.looks')?.focus({preventScroll:true});return
+          }
           const article=find('article'),list=find('.items');
           // Preserve the first visible file, even if the two lists have different row heights.
           const top=list?.getBoundingClientRect().top;
@@ -15596,8 +15866,8 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           return true
         }
         function react(m){
-          if(!active(m)||quiet(m))return;
-          find('.reader')?.classList.add('just-opened');
+          if(!theme(m)||!m.look||!active(m)||quiet(m))return;
+          find(native(m)?'section':'.reader')?.classList.add('just-opened');
           find('.item.current')?.classList.add('just-picked')
         }
 
@@ -15640,9 +15910,8 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           el.onanimationend=e=>{if(e.target===el)el.remove()};
           setTimeout(()=>el.remove(),2100)
         }
-        return {theme,load,control,start,act,change,dismiss,stop,react}
+        return {theme,load,control,start,act,change,dismiss,stop,react,bind,paint}
       })();
-
 
       // Plans are keyed by the same immutable body result as the detail cache.
       const plans=new WeakMap();
@@ -15694,6 +15963,15 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           if(view)view.settled=el.scrollTop;
           return m.anchors?.delete(key)
         }
+        // The final visible row may be a hidden fence, a blank or a table.
+        // End-of-scroll is a position in its own right, independent of rows.
+        if(el.scrollHeight-el.clientHeight-el.scrollTop<2){
+          const anchors=m.anchors??=new Map();
+          anchors.delete(key);
+          if(anchors.size>=40)anchors.delete(anchors.keys().next().value);
+          anchors.set(key,{stamp:view.stamp,end:true});
+          view.settled=el.scrollTop;return
+        }
         if(!view.lines.length)return;
         const top=el.getBoundingClientRect().top+el.clientTop;
         const lines=view.lines;
@@ -15719,20 +15997,24 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const anchors=m.anchors??=new Map();
         anchors.delete(key);
         if(anchors.size>=40)anchors.delete(anchors.keys().next().value);
-        anchors.set(key,{at:line.dataset.at,char,y,stamp:view.stamp,layout:view.sizeKey,scroll:el.scrollTop,end:el.scrollHeight-el.clientHeight-el.scrollTop<2})
+        anchors.set(key,{at:line.dataset.at,char,y,stamp:view.stamp,layout:view.sizeKey,scroll:el.scrollTop,end:false})
       }
       function restoreLine(m,el,key){
         const a=m.anchors?.get(key);
         if(!a||a.stamp!==el.mbView?.stamp)return;
         snapshotWidth(el);
-        if(a.layout===el.mbView.sizeKey&&!a.end){
+        if(a.end){
+          el.scrollTop=el.scrollHeight;
+          el.mbView.settled=el.scrollTop;return
+        }
+        if(a.layout===el.mbView.sizeKey){
           el.scrollTop=a.scroll;
           el.mbView.settled = el.scrollTop;return
         }
         const line=el.querySelector('[data-at="'+a.at+'"]');
         if(!line)return;
         const rect=a.char&&glyph(line,a.char)||line.getBoundingClientRect();
-        el.scrollTop=a.end?el.scrollHeight:el.scrollTop+rect.top-el.getBoundingClientRect().top-el.clientTop-a.y;
+        el.scrollTop=el.scrollTop+rect.top-el.getBoundingClientRect().top-el.clientTop-a.y;
         el.mbView.settled=el.scrollTop;
         snapshotWidth(el)
       }
@@ -15758,7 +16040,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
         const v=m.read(row,row.bodyType),hits=q?P.flow.matches(row,v,q):[];
         const root=document.createElement('pre');
-        if(v)typeset(m,row,root,hits);
+        if(v){typeset(m,row,root,hits);appearance.paint(m,root,details(m,row,v))}
         else P.flow.render(root,row.parts.map(p=>p.text).join(''),null,hits);
         holder.replaceChildren(root);
         if(q){
@@ -15828,13 +16110,14 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         show()
       }
       function hide(){
-        appearance.stop();appearance.dismiss();pauseWork();
+        if(ctx()?.page!=='diary'||st.settings||st.pick)appearance.stop();
+        appearance.dismiss();pauseWork();
         layer.inert=true;layer.style.display='none';app.inert=false;app.style.removeProperty('display')
       }
       // Keep a playing opening outside the replaceable record surface.
       const surface=document.createElement('div');
       surface.style.display='contents';box.append(surface);
-      function leave(){hide();surface.replaceChildren()}
+      function leave(){appearance.stop();hide();surface.replaceChildren()}
       const name=key=>defs().find(t=>t.id===key)?.label||'모음집';
       function header(m){
         const back=m.page==='list'?(m.q&&layer.clientWidth<=800?B('list','목록','prev','back'):B('home','홈','home','back')):
@@ -16158,6 +16441,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }
       function snapshotWidth(el){
         const view=el.mbView,page=el.querySelector('.page');
+        view.max=Math.max(0,el.scrollHeight-el.clientHeight);
         view.pageWidth=page.getBoundingClientRect().width;
         const style=getComputedStyle(page.querySelector('.prose'));
         view.breaks=style.wordBreak;
@@ -16169,7 +16453,15 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       // line width. Ignore clamping by a shorter intermediate layout.
       function pendingLine(m,el){
         const v=el.mbView,y=el.scrollTop;
-        if(!v.pageWidth||v.settled===y||!y||y>=el.scrollHeight-el.clientHeight-1)return;
+        if(!v.pageWidth||v.settled===y||!y)return;
+        // Reflow can clamp scrollTop before resize is delivered, then a
+        // second layout grows the page. Don't turn that clamp into a line.
+        const key=positionKey(m),end=m.anchors?.get(key)?.end;
+        if(end&&y<v.settled)return;
+        if(v.max>1&&(y>=v.max-1||y>v.settled&&y>=el.scrollHeight-el.clientHeight-1)){
+          (m.anchors??=new Map()).set(key,{stamp:v.stamp,end:true});return
+        }
+        if(y>=el.scrollHeight-el.clientHeight-1)return;
         const page=el.querySelector('.page'),body=page.querySelector('.prose');
         page.style.width=v.pageWidth+'px';body.style.wordBreak=v.breaks;
         try{captureLine(m,el,positionKey(m))}
@@ -16220,7 +16512,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }
       function open(id,paint=true){
         const m=ctx();
-        if(id==='diary'&&!rows().some(r=>!r.diary&&!r.hidden&&r.links.includes(id))){m.page='diary';if(paint)draw();return}
+        if(id==='diary'&&!rows().some(r=>!r.diary&&!r.hidden&&r.links.includes(id))){m.page='diary';m.entering=true;if(paint&&small())st.reading=st.folded=false;if(paint)draw();return}
         m.entering=true;
         const place=data().places.find(p=>p.group===id);
         if(m.group===id)m.page='list';
@@ -16431,7 +16723,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         y.changed=true
       };
       const btnStart=()=>root.querySelector('#start').click();
-      return {show,hide,leave,configure,resize,progress,finished,refresh,back,go,setupStart,offscreen,open}
+      return {appearance,show,hide,leave,configure,resize,progress,finished,refresh,back,go,setupStart,offscreen,open}
     })();
 
     function enter(){
@@ -16577,6 +16869,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       return !dirty||window.confirm('저장하지 않은 입력이 있습니다. 저장하지 않고 닫을까요?');
     }
     function escape(){
+      if(st?.multi?.page==='diary'&&(libraryUI.appearance.dismiss(true)||libraryUI.appearance.stop()))return;
       if(!trial&&!st.settings&&st.multi.page!=='diary'&&st.multi.page!=='auto')return libraryUI.back();
       if(get('.veil'))return dismiss();
       if(st.settings){if(safeToLeave())back();return}
@@ -16984,12 +17277,15 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }else body='<main>'+(v.solo?'':v.list)+(st.noMatch&&!st.visible.length&&!v.solo?'<section class=empty>조건에 맞는 일기가 없어요.</section>':v.reader)+'</main>';
       const solo=!st.pick&&v.solo&&!st.settings&&!!st.rows.length;
       app.classList.toggle('solo',solo);
+      const opening=get('.opening');
+      app.classList.remove('has-look','folio','skin-diary','still');
       app.innerHTML=(solo?'':v.header)+'<div role=status class=notice hidden></div>'+body;
       if(!trial&&!st.settings&&!st.pick&&s.book){
         const bar=document.createElement('div');bar.className='collectionNav';
         bar.innerHTML=B('folioHome','홈','book')+B('folioSetup','단축어'+(s.pendingRecords?' · '+s.pendingRecords:''),'set')+
           (st.current?B('folioLink','함께 담기','list'):'')+(solo?B('close','닫기','x'):'');
         app.prepend(bar);
+        if(st.multi.page==='diary'&&st.rows.length)libraryUI.appearance.bind(st.multi,bar,opening);
       }
 
       if(!st.pick&&st.welcome&&!st.settings&&st.rows.length)get('aside .tools')?.insertAdjacentHTML('afterend',welcome());
@@ -17086,6 +17382,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       const r=current();changePosition(r,st.places.get(uid)||{fraction:0});
       st.reveal=!st.small&&!st.folded;
       draw(true);
+      if(st.multi.page==='diary')libraryUI.appearance.react(st.multi);
       if(st.small||st.folded)get('article')?.focus({preventScroll:true});
     }
     function back(){
@@ -17611,6 +17908,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
     }
     async function act(a){
       if(st.archiving||app.inert)return;
+      if(st.multi.page==='diary'&&!st.settings&&!st.pick&&st.multi.look&&libraryUI.appearance.act(st.multi,...a.split(':')))return;
       if(a==='folioHome'||a==='folioManage'||a==='folioSetup'||a==='folioLink'){
         checkpoint();
         if(a==='folioSetup'||a==='folioManage')return libraryUI.configure(a==='folioSetup'?'setup':'manage');
@@ -17713,7 +18011,9 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }
       draw();
     }
+    app.addEventListener('change',e=>libraryUI.appearance.change(st.multi,e.target));
     app.addEventListener('click',e=>{
+      if(!e.target.closest('.look-menu,.looks'))libraryUI.appearance.dismiss();
       if(!normal()||session!==st.s||room()!==session.id)return;
       const b=e.target.closest('button[data-a]');
       if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){

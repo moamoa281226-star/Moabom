@@ -560,6 +560,28 @@ async function checkArchive(){
    assert(!P.validate(text,{...safe,version:'old'}));
    const joined={parts:[{text:head.trimEnd()},{text:content}]};
    assert.equal(displayed(joined,P.inspect(joined,type,['\r\n'])),content);
+   const panel='~~~상태창\n위치: 숲\n기분: 맑음\n시간: 아침\n~~~\n';
+   const log='~~~PC\nOS: Windows\n저장 파일: C:\\maps\\trail.txt\n검색 기록: 길 찾기\n*화면을 보며 기록을 읽었다.*\n번역: "다음 주에 만나자."\n[휴지통] 비어 있음\n';
+   const closed=log+'~~~\n',scene='*그는 모니터의 전원을 꺼버렸다.*\n\n',note='[//]: # (출력 금지)\n';
+   for(const kind of ['general','pc','phone','doc','report','letter','chat','sns','board']){
+     for(const [source,want] of [
+       [panel+closed+note,closed],[closed+scene+note,closed],
+       [closed+note+closed,closed+closed],[panel+closed+scene+note,closed],
+       [closed+'추신: 길을 잊지 마.\n'+note,closed+'추신: 길을 잊지 마.\n'],
+       [panel+log+'\n'+note,log],[log+'\n'+scene+note,log],
+       [panel+closed+'![장면](image)\n'+scene+note,closed],
+       [panel+closed+panel,closed],[log+'마지막 항목은 아직',log+'마지막 항목은 아직']
+     ]){
+       const row={parts:[{text:source.slice(0,12)},{text:source.slice(12)}],request:'자료 모음'};
+       const d=P.inspect(row,kind);
+       assert.equal(displayed(row,d),want);
+       assert.equal(row.parts.map(x=>x.text).join(''),source);
+       assert(!P.flow.matches(row,d,'출력 금지').length);
+       assert(P.flow.matches(row,d,'다음 주').length);
+       const status={...row,request:'/상태창'};
+       assert.equal(displayed(status,P.inspect(status,kind)),source)
+     }
+   }
  }
  // Synthetic content only. Check the actual text nodes, including syntax
  // retained for searches, and separately check the reader-visible text.
@@ -1085,10 +1107,10 @@ async function checkArchive(){
 {
  const start=js.indexOf('const appearance=(()=>{'),end=js.indexOf('// Plans are keyed',start);
  assert(start>0&&end>start);
- const source=js.slice(start,end).replace('return {theme,load,control,start,act,change,dismiss,stop,react}',
+ const source=js.slice(start,end).replace('return {theme,load,control,start,act,change,dismiss,stop,react,bind,paint}',
    'return {theme,load,active,save,quiet,run,themes}');
  const session={},db=new Map(),screen={reduced:false},calls=[];
- const style=Function('session','window','GM_getValue','Vault','RoomOwner','find',source+';return appearance')(
+ const style=Function('session','window','GM_getValue','Vault','RoomOwner','find','const paths={},ctx=()=>null,box={querySelector:find};'+source+';return appearance')(
    session,{matchMedia:()=>({matches:screen.reduced})},(k,d)=>db.get(k)??d,
    {save:(k,v)=>db.set(k,v)},{valid:v=>typeof v==='string'&&/^\d+\.\d+\.\d+$/.test(v)},()=>null);
  style.themes.get('pc').opening=()=>calls.push('pc');
@@ -1099,7 +1121,12 @@ async function checkArchive(){
    return m
  };
  const one='1.2.3',two='4.5.6';
- for(const group of ['all','diary','general','doc','custom'])assert(!style.theme(visit('room1',one,group)));
+ assert.equal(style.themes.size,10);
+ for(const group of ['diary','general','doc','letter','chat','board','phone','sns','report','pc']){
+   assert(style.theme({page:'list',group}));assert(!style.theme({page:'home',group}));
+ }
+ assert(style.theme({page:'diary'}));
+ for(const group of ['all','custom'])assert(!style.theme(visit('room1',one,group)));
  const a=visit('room1',one);
  assert(style.active(a));assert.equal(a.look.play,'once');
  visit('room2',one);assert.deepEqual(calls,['pc']);
