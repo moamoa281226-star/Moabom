@@ -503,10 +503,11 @@ async function checkArchive(){
    assert.equal((await Archive.plan({...local,rooms:merged.updates},local)).updates.length,0);
  }
  {
-   const {body,preview,section,labels}=Folio.presentation;
+   const {inspect,view,preview,section,labels}=Folio.presentation;
+   const body=text=>{const r={parts:[{text}]};return view(r,inspect(r))[0].text};
    const original='[//]: # (주석 (중첩))\n<!-- 숨김 -->\n[AI: 출력 금지]\n```md\n![](https://example.invalid/p.jpg)\n# **호수**\n```';
    const parts=[{text:original},{text:'산책'}];
-   assert.equal(preview(parts),'호수 산책');
+   assert.equal(preview(view({parts},inspect({parts}))),'호수 산책');
    assert(body(original).includes('**호수**')&&!body(original).includes('숨김'));
    assert.equal(parts[0].text,original);
    for(const literal of ['[//]: # (닫히지 않음','[//]: # (첫째) 더 읽기 (끝)','[상태창]','<!-- 열린 글','출력하지 말라고 말했다.'])
@@ -522,6 +523,43 @@ async function checkArchive(){
    f.records[0].hidden=true;f.records[0].title='변경';
    f.records.push({q:'셋',input:'/산책'});
    assert.equal(labels(f).get('둘'),'산책 02');
+ }
+ // General records use original half-open UTF-16 offsets. A quoted comment
+ // in a post belongs to the reader, while the outer instruction does not.
+ {
+   const P=Folio.presentation,cache=P.cache(2),head='[//]: # (출력 금지)\r\n';
+   const content='# 게시판\r\n작성자: 별 🌿\r\n<!-- scene: 인용한 글 -->\r\n댓글 2 · 조회 31';
+   const parts=[{id:'a',text:head.slice(0,-1)},{id:'b',text:'\n'+content}];
+   const r={parts,request:'게시글',q:'q',sign:'s',links:['board']},orig=JSON.stringify(r);
+   const hint={q:r.q,status:'linked',hits:[{}],version:'0.8-r2.2a',sign:r.sign,ids:['a','b'],hint:{target:'board'}};
+   const type=P.selectType(r,hint),v=cache(r,type);
+   assert.equal(type,'board');assert.equal(v.role,'board');
+   const displayed=(row,v)=>P.view(row,v).map(p=>p.text).join('');
+   assert.equal(displayed(r,v),content);
+   assert.deepEqual(v.spans.map(s=>[s.part,s.start,s.end]),[[1,1,content.length+1]]);
+   assert.equal(JSON.stringify(r),orig);
+   const extra={...r,links:['letter','custom']};
+   assert.equal(P.selectType(extra,hint),type);assert.equal(cache(extra,type),v);
+   for(const patch of [{status:'partial'},{version:'old'},{sign:'different'},{ids:['b','a']},{hint:{target:'board',review:true}}])
+     assert.equal(P.selectType(extra,{...hint,...patch}),'general');
+   assert.equal(P.selectType(extra,null),'general');
+   assert.equal(cache({...r,diary:{}},type),null);
+   const wrong=cache(r,'letter');assert.notEqual(wrong,v);assert.equal(wrong.role,'general');
+   assert.equal(displayed(r,wrong),content);
+   assert.notEqual(cache({...r,request:'상태창'},'letter'),wrong);
+   assert.equal(cache({...r,incomplete:true},type).excluded.length,0);
+   const updated={...r,parts:[{id:'a',text:content},{id:'b',text:' 새 글'}]};
+   assert.equal(displayed(updated,cache(updated,type)),content+' 새 글');
+   assert.equal(P.inspect({...r,parts:[{text:'한'.repeat(8001)}]}).excluded.length,0);
+   assert.equal(P.inspect(r,type,['잘못된 구분자']).excluded.length,0);
+   assert.equal(P.inspect({...r,parts:[{text:head}]}).excluded.length,0);
+   const text='🌿\r\n나',safe=P.inspect({parts:[{text}]});
+   assert(P.validate(text,safe));
+   for(const ranges of [[[0,1],[1,5]],[[0,3],[3,5]],[[0,4],[3,5]],[[0,4]],[[0,7]],[]])
+     assert(!P.validate(text,{...safe,ranges}));
+   assert(!P.validate(text,{...safe,version:'old'}));
+   const joined={parts:[{text:head.trimEnd()},{text:content}]};
+   assert.equal(displayed(joined,P.inspect(joined,type,['\r\n'])),content);
  }
  // One physical response can be collected through either storage path.
  {
