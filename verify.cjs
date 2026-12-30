@@ -598,6 +598,64 @@ async function checkArchive(){
          get visible(){return this.className==='mb-syntax'?'':nodes.map(n=>n.visible).join('')}}
      }
    };
+   // Synthetic messages only. Keep the source, not a second copy of the conversation.
+   const channel=(text,type='chat')=>{
+     const row={q:'test',parts:[{id:'a',text}],bodyType:type};
+     const v=P.inspect(row,type),t=P.view(row,v).map(p=>p.text).join('');
+     const d=P.info.analyze(row,type,v),plan=flow.plan(t,d);
+     const root=doc.createElement('pre');
+     assert(!flow.render(root,t,plan,flow.matches(row,v,'산책')).reason);
+     assert.equal(root.textContent,t);
+     assert.equal(row.parts[0].text,text);
+     return {d,plan,t,kinds:plan.groups.map(x=>x.kind),turns:d.nodes.filter(n=>n.kind==='메시지')}
+   };
+   const chat='~~~\n[여울]\n[사진: 해안 지도]\nWAIT (잠깐)\n산책 가자.\n\n[민들레]\n좋아!\n~~~';
+   for(const type of ['general','chat']){
+     const x=channel(chat,type);
+     assert(!x.kinds.includes('code'));assert.equal(x.turns.length,2);
+     assert.equal(x.turns[0].until,5);assert.equal(x.d.media[2].role,'attachment');
+     assert.equal(x.d.media[4].turn,x.d.media[1].turn);
+     assert(!x.d.media[1].turn.self)
+   }
+   const several=channel('2026-04-03\n[나]: 바다\n다음 줄\n별: 산책\n오전 9:10 봄｜바람\n[09:20] 여름  꽃\n>**겨울**\n사진: 하늘\n읽음 9:21\n해님이 입장했습니다.');
+   assert.equal(several.turns.length,5);
+   assert(several.d.media[1].turn.self);
+   assert.equal(several.d.media[9].role,'event');
+   assert.equal(several.d.media[0].role,'event');
+   for(const type of ['chat','pc','doc','report','board','sns','phone','letter','general']){
+     const x=channel('~~~js\nconst a = 3;\nfunction text(){return a}\n~~~',type);
+     assert.deepEqual(x.kinds,['code']);assert.equal(x.turns.length,0)
+   }
+   assert(channel('~~~\n[하루]\nHello (안녕)\nconst day = 5;\n[바다]\n산책\n~~~').kinds.includes('code'));
+   assert(channel('~~~\n작성자: 봄\n조회 2\n댓글: 바람이 분다;;\n↳ 나무도 흔들린다.\n~~~','board').d.media.some(m=>m?.role==='reply'));
+   assert(channel('@sky 3시간 전\n#산책\n좋아요 7','sns').d.media.some(m=>m?.role==='hashtag'));
+   assert(channel('부재중 전화: 3건\n연락처: 바다','phone').d.media.every(m=>m.role==='device'));
+   assert.equal(channel('~~~\n항목: 하나\n번호: 둘\n항목: 셋\n~~~','general').turns.length,0);
+   const anon={q:'r',links:['chat','general'],parts:[{id:'a',text:chat}]};
+   assert.equal(P.selectType(anon),'general');assert.equal(P.selectType({...anon,manualType:'chat'}),'chat');
+   assert.equal(P.selectType({...anon,manualType:'auto',ruleType:'chat'}),'general');
+   assert.equal(P.selectType({...anon,manualType:'doc',ruleType:'chat'}),'doc');
+   for(const name of ['스킵','이어생성방지']){
+     const hint=Folio.classify({status:'linked',hits:[{name}],parts:[{text:'다음 날이 되었다.'}],field:{gaps:['']}});
+     const choice={name,review:true,rows:[{hint}]};
+     assert.equal(P.section(choice),3);
+     assert.equal(P.section({...choice,rows:[{hint:{...hint,structured:true}}]}),2);
+     assert.equal(P.section({...choice,pref:{on:false}}),0)
+   }
+   const f=Folio.blank(),key='id:'+'1'.repeat(24);
+   for(let i=0;i<5;i++){
+     const q='r'+i,h={id:String(i===1?2:1).repeat(24),name:'대화',kind:'marker'};
+     f.index.push({q,hits:i===2?[h,h]:[h],status:'linked',ids:['a'],sign:q});
+     f.records.push({...anon,q,sign:q,links:['general','letter'],removed:i===3?['chat']:[],hidden:true,title:'보관',manualType:'phone'})
+   }
+   const patch=[{key,target:'chat',before:'general',on:true,move:f.records.map(r=>r.q)}];
+   const original=JSON.stringify(f);const history=Folio.moveStored(f,patch);
+   assert.equal(history.length,2);assert.deepEqual(f.records[0].links,['letter','chat']);
+   assert(f.records[0].hidden&&f.records[0].manualType==='phone'&&f.records[0].title==='보관');
+   assert.equal(Folio.moveStored(f,patch).length,0);
+   Folio.undoStored(f,history);
+   assert.deepEqual(f,JSON.parse(original));
+
    const run=(s,query='')=>{
      const r={q:'x',parts:[].concat(s).map((text,i)=>({id:String(i),text}))};
      const v=P.inspect(r,'general'),text=P.view(r,v).map(x=>x.text).join('');

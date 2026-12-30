@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.8.7
+// @version      0.8.8
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.8.7', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.8.8', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -7868,7 +7868,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.8.7',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.8.8',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8231,7 +8231,16 @@ function parse(field,known){
         }
         const review=x.status!=='linked'||x.alternate||x.hits.length!==1||['mention','broken'].includes(h?.kind)||
           r.action!=='제안'||r.exist!=='있음 추정'||!target||reason!==r.reason||x.field?.gaps[0].trim().length>0;
-        return {type:r.type,exist:r.exist,target:target||'general',review,reason,candidates:r.candidates,action:r.action};
+        const hint={type:r.type,exist:r.exist,target:target||'general',review,reason,candidates:r.candidates,action:r.action};
+        // A control can produce a real record. A turn's vocabulary alone
+        // is weak evidence, so look for repeated, explicit structural marks.
+        if(review&&/^(?:스킵|skip|이어(?:생성|쓰기)(?:방지|금지|중지|차단))$/i.test(norm(name).replace(/\s/g,''))){
+          const marks=response.match(/^[ \t]*(?:[-*•]\s+)?(?:작성자|제목|댓글|답글|작성일|총평|평가|일시|특이사항|조회|추천|수신인|발신인|부재중 전화|시간|총시간|장소|체위|횟수|기록자|날씨|기분)\s*[:：]/gm);
+          if(marks?.length>=3||/^\s*#{1,4}\s+.{1,40}(?:일기|보고서|편지|게시판)\s*$/m.test(response)||
+             (response.match(/^[ \t]*\[[\p{L} \d_]{1,24}\](?:[ \t]*[:：]|[ \t]*\r?$)/gmu)||[]).length>=3)
+            hint.structured=true
+        }
+        return hint;
       }catch{return {type:'보류',target:'general',review:true,reason:'직접 확인',candidates:[]}}
     }
     async function read(owner){
@@ -8328,16 +8337,102 @@ function parse(field,known){
       }
       return [...out.values()]
     }
-    function project(s,z,selection){
-      const f=copy(s.book?.folio||blank()),g=copy(s.common||shared());
-      f.index=z.index;f.full=z.full;
+    const medium=t=>types.some(x=>x.id===t&&t!=='diary');
+    // Only stored, unambiguous 1:1 shortcut identities qualify. Never join by name.
+    function eligible(f,key){
+      const map=new Map();
+      for(const x of f.index){
+        if(x.status!=='linked'||x.alternate||x.hits.length!==1)continue;
+        const h=x.hits[0];
+        if(!h.id||h.kind!=='marker'||!shareable(idFor(h),true)||key&&idFor(h)!==key)continue;
+        map.set(x.q,{key:idFor(h),x})
+      }
+      const byKey=new Map();
+      for(const r of f.records){
+        const match=map.get(r.q);
+        if(!match||r.warning||r.sign!==match.x.sign||r.parts.length!==match.x.ids.length||
+           r.parts.some((p,i)=>p.id!==match.x.ids[i]))continue;
+        if(!byKey.has(match.key))byKey.set(match.key,[]);
+        byKey.get(match.key).push(r)
+      }
+      return byKey
+    }
+    function movement(r,old,to){
+      if(r.removed.includes(to)&&!r.movedFrom?.includes(to)||!r.links.length)return;
+      const from=r.basis??(r.links.includes(old)?old:null);
+      const remove=from&&from!==to&&r.links.includes(from);
+      const add=!r.links.includes(to);
+      const fix=medium(to)&&!r.manualType&&r.ruleType!==to;
+      if(!remove&&!add&&!fix)return;
+      const links=r.links.filter(k=>!remove||k!==from);
+      if(add)links.push(to);
+      const movedFrom=(r.movedFrom||[]).filter(k=>k!==to);
+      if(remove&&!movedFrom.includes(from))movedFrom.push(from);
+      return {links,movedFrom,basis:add?to:remove?'':(r.basis??''),removed:(remove?unique([...r.removed,from]):r.removed).filter(k=>k!==to),
+        ruleType:fix?to:r.ruleType,manualType:r.manualType}
+    }
+    function remember(r){
+      const {links,removed,movedFrom,basis,ruleType,manualType}=r;
+      return copy({links,removed,movedFrom,basis,ruleType,manualType})
+    }
+    function assign(r,patch){
+      for(const k of ['basis','ruleType','manualType','movedFrom'])delete r[k];
+      Object.assign(r,copy(patch))
+    }
+    function moveStored(f,patch){
+      const chosen=new Map((patch||[]).filter(p=>p.on&&p.move).map(p=>[p.key,p]));
+      const history=[];
+      if(!chosen.size)return history;
+      const byKey=eligible(f);
+      for(const [key,p] of chosen){
+        const saved=new Set(p.move);
+        for(const r of byKey.get(key)||[]){
+          if(!saved.has(r.q))continue;
+          const next=movement(r,p.before,p.target);
+          if(!next)continue;
+          const before=remember(r);
+          assign(r,next);
+          history.push({q:r.q,sign:r.sign,before,after:remember(r)})
+        }
+      }
+      return history
+    }
+    function undoStored(f,history){
+      const byId=new Map(f.records.map(r=>[r.q,r]));
+      for(const x of history){
+        const r=byId.get(x.q);
+        if(!r||r.sign!==x.sign||json(remember(r))!==json(x.after))throw Error('changed')
+      }
+      for(const x of history)assign(byId.get(x.q),x.before)
+    }
+    function configureRules(f,g,selection){
+      // Remember only the old rule's active membership for legacy records.
+      // This prevents a later bulk move from treating an extra link as the original.
+      const previous=new Map();
+      for(const p of selection||[]){
+        const prev=rule(f,g,p.key);
+        if(prev&&prev.target!==p.target)previous.set(p.key,prev.target)
+      }
+      if(previous.size)for(const [key,rows] of eligible(f)){
+        const old=previous.get(key);
+        if(old)for(const r of rows)if(r.basis==null)r.basis=r.links.includes(old)?old:''
+      }
       let dirty=false;
       for(const p of selection||[]){
         const list=p.local?f:g;
         f.rules=f.rules.filter(r=>r.key!==p.key);
         if(!p.local){dirty=true;g.rules=g.rules.filter(r=>r.key!==p.key)}
-        list.rules.push({key:p.key,on:p.on,target:p.target});
+        const r={key:p.key,on:p.on,target:p.target};
+        if(p.asType&&medium(p.target))r.asType=true;
+        list.rules.push(r)
       }
+      return dirty
+    }
+    function project(s,z,selection){
+      const f=copy(s.book?.folio||blank()),g=copy(s.common||shared());
+      f.index=z.index;f.full=z.full;
+      const dirty=configureRules(f,g,selection);
+      const moves=moveStored(f,selection);
       const diary=new Map(f.diaries),records=new Map(f.records.map(r=>[r.q,r]));
       const existing=new Set(s.book?.entries.map(e=>e.request.id)),also=new Map();
       let added=0,updated=0,held=0;
@@ -8366,14 +8461,19 @@ function parse(field,known){
           diary.set(x.q,'/'+x.hits.find(h=>enabled.some(r=>r.target==='diary'&&r.key===idFor(h))).name);
           continue
         }
-        records.set(x.q,{q:x.q,n:x.n,request:item.request,input:item.field.text,parts:item.parts,sign:x.sign,links:dest,removed:[],hidden:false});
+        const saved={q:x.q,n:x.n,request:item.request,input:item.field.text,parts:item.parts,sign:x.sign,links:dest,removed:[],hidden:false};
+        if(x.hits.length===1&&enabled.length===1){
+          saved.basis=dest[0];
+          if(enabled[0].asType&&medium(dest[0]))saved.ruleType=dest[0]
+        }
+        records.set(x.q,saved);
         added++;
       }
       const indexed=new Set(f.index.map(x=>x.q));
       for(const r of records.values())if(!indexed.has(r.q)&&f.full)r.warning=true;
       f.records=[...records.values()];f.diaries=[...diary];
       const unknown=groups(f,g,s.book).filter(y=>!y.pref&&!y.diary).length;
-      return {f,g,also,dirty,added,updated,unknown,held,first:!s.book&&!!selection}
+      return {f,g,also,dirty,moves,added,updated,unknown,held,first:!s.book&&!!selection}
     }
     function classifyDiary(current,s,p,commands){
       const retained=new Map(s.importedCommands);
@@ -8405,7 +8505,10 @@ function parse(field,known){
         try{
           await library(s.id,stored=>{
             if(s!==session||room()!==s.id)throw Error('stale');
-            verifyRevision(s,stored);return {book,collectionWrite:change}
+            verifyRevision(s,stored);
+            // A queued reading position can land after the edit was opened.
+            if(stored.book?.folio)f.places=stored.book.folio.places;
+            return {book,collectionWrite:change}
           });
           s.book=book;if(change)s.common=change.value
         }catch(e){if(e.message==='stale')s.stale=true;throw e}
@@ -8421,7 +8524,7 @@ function parse(field,known){
       function defs(v){
         rows(v.defs,'id');rows(v.rules,'key');
         for(const d of v.defs)check(d.id.startsWith('u-')&&validType(d.id)&&id(d.label)&&typeof d.deleted==='boolean');
-        for(const r of v.rules)check(typeof r.on==='boolean'&&str(r.target)&&validType(r.target));
+        for(const r of v.rules)check(typeof r.on==='boolean'&&str(r.target)&&validType(r.target)&&(r.asType===undefined||r.asType===true&&medium(r.target)));
       }
       if(data.collections!==undefined){
         rows(data.collections,'owner');
@@ -8456,6 +8559,10 @@ function parse(field,known){
         }
         for(const r of originals(b)){
           ids(r.links);ids(r.removed);rows(r.parts,'id');
+          check((r.manualType===undefined||r.manualType==='auto'||medium(r.manualType))&&
+            (r.ruleType===undefined||medium(r.ruleType))&&
+            (r.basis===undefined||r.basis===''||validType(r.basis)));
+          if(r.movedFrom!==undefined){ids(r.movedFrom);check(r.movedFrom.every(k=>r.removed.includes(k)))}
           check(str(r.request)&&str(r.input)&&Number.isSafeInteger(r.n)&&id(r.sign)&&typeof r.hidden==='boolean'&&
             r.parts.length&&r.parts.every(p=>str(p.text)&&p.text.trim())&&(r.title==null||str(r.title)));
         }
@@ -8637,6 +8744,10 @@ function parse(field,known){
         const link=ref?.length===1&&f.links.find(v=>v.uid===ref[0].uid);
         combine(link||y,x,stats);
         if(y.title==null&&x.title)y.title=x.title;
+        for(const key of ['manualType','ruleType'])if(x[key]){
+          if(!y[key]){y[key]=x[key];stats.fields++}
+          else if(x[key]!==y[key])stats.conflicts++
+        }
         if(y.hidden!==x.hidden||x.title&&x.title!==y.title)stats.conflicts++;
       }
       for(const x of g.index)if(!blocked.has(x.q)&&!f.index.some(y=>y.q===x.q)){f.index.push(copy(x));f.full=false}
@@ -9069,10 +9180,12 @@ function parse(field,known){
         return {analyze,version}
       })();
 
-      const version=RecordBody.version+'/1';
+      const version=RecordBody.version+'/2';
       const supported=new Set(types.map(t=>t.id).filter(t=>t!=='diary'));
       function selectType(r,x){
         // A collection rule is a destination, not a correction of the answer's type.
+        const explicit=r.manualType||r.ruleType;
+        if(!r.diary&&supported.has(explicit))return explicit;
         const h=x?.hint;
         return x&&x.q===(r.ref||r.q)&&x.status==='linked'&&!x.alternate&&x.hits?.length===1&&
           x.version==='0.8-r2.2a'&&r.sign&&x.sign===r.sign&&!h?.review&&supported.has(h?.target)&&
@@ -9241,10 +9354,85 @@ function parse(field,known){
         if(y.pref||y.diary||y.collected)return 0;
         if(!y.review)return 1;
         const name=norm(y.name).replace(/\s+/g,'');
-        const command=/^(?:스킵|skip|이어서|이어쓰기|계속|계속진행|다음턴|장면전환|시간경과|진행|자동진행|[13]인칭(?:시점)?|(?:RP|서술|묘사|문체)(?:지침|규칙|명령)|(?:AI|OOC)?(?:오류수정|오류교정|오류점검|설정점검|설정확인|상태점검|점검))$/i.test(name);
-        return command&&!y.rows.some(x=>x.hint.exist==='있음 추정'&&x.hint.target!=='general')?3:2
+        const command=/^(?:스킵|skip|이어(?:쓰기|생성)(?:방지|금지|중지|차단)|(?:자동)?(?:응답|답변|추가생성)(?:방지|금지|중지)|이어서|이어쓰기|계속|계속진행|다음턴|장면전환|시간경과|진행|자동진행|[13]인칭(?:시점)?|(?:RP|서술|묘사|문체)(?:지침|규칙|명령)|(?:AI|OOC)?(?:오류수정|오류교정|오류점검|설정점검|설정확인|상태점검|점검))$/i.test(name);
+        if(!command)return 2;
+        const concrete=y.rows.some(x=>x.hint.structured||
+          x.hint.exist==='있음 추정'&&x.hint.target!=='general'&&!x.hint.review);
+        return concrete?2:3
       }
       // Derived data only. Reading, raw view and storage never depend on this pass.
+      const program=/^(?:js|javascript|ts|typescript|py|python|html|css|xml|svg|java|c\+*|c#|diff|json|sh|bash|sql|yaml|toml|rust|go|php|ruby|jsx|tsx|kotlin|swift|vbnet|ini|cpp|lua|powershell)(?:\s|$)/i;
+      // Offset-only hints shared by the reader and inspector. They never change
+      // the retained spans, author directory or collection memberships.
+      function mediaRows(text,lines,type){
+        const media=[],fence=/^(\x60{3,}|~{3,})(.*)$/;
+        const reserved=/^(?:제목|이름|시간|날짜|내용|항목|대상|총액|결과|기분|장소|평가|소유자|대화방|대화|채팅방|사진|첨부(?:파일)?|파일|알림|시스템|공지|읽음|메시지|메모|설명|주소|보낸 사람|받는 사람|수신인|발신인|보낸 시간|연락처|배터리|상태|작성자|조회|추천|좋아요|댓글|답글|게시물|본문|번역|해석|원문|사진 설명|해설자|User|OS|photo|image|file|attachment|status|system|from|to|subject|date|time|http[s]?)$/iu;
+        const clock='(?:(?:오전|오후|AM|PM)\\s*)?\\d{1,2}:\\d\\d(?:\\s*(?:AM|PM))?';
+        const time=new RegExp('^\\[?('+clock+')\\]?\\s*','iu');
+        const speaker=/^(?:\[([^\[\]|｜:：]{1,30})\]\s*(?:[:：|｜]\s*)?|\*\*([^*]{1,28})\*\*\s*(?:[:：|｜]\s*)?|([\p{L}\p{M}\d_.’' -]{1,26}?)\s*(?:[:：](?![\\/])|[｜|])\s*)/u;
+        const device=/^(?:[\p{S}\p{M}\u200d\s#*📂]+|\[\d+\.?\s*)?(?:\[?\d+[.)]\s*)?(부재중\s*(?:전화|통화)|최근 통화|통화 기록|알림(?: 센터)?|문자(?: 메시지)?|연락처|메모장?|메시지|검색 기록|이메일|받은편지함|재생 목록|파일 탐색기|폴더|파일|시스템 정보|알림 내역|OS|User|Search History|Inbox|Recent Files|Notifications|Contacts|Notes|Playlist|Mail)(?:\s*[:：\]｜|]|$)/iu;
+        let block='',literal=false;
+        const rows=lines.map((line,i)=>{
+          const s=text.slice(line.start,line.end),t=s.trim(),m=t.match(fence);
+          if(m){
+            if(!block){block=m[1];literal=program.test(m[2].trim())}
+            else if(m[1].startsWith(block)&&!m[2].trim()){block='';literal=false}
+            return {break:true}
+          }
+          if(line.split||literal||/^#{1,6}\s|^[-━─═=]{3,}$|^\|.*\|$/.test(t))return {break:true};
+          const l=t.replace(/^>\s*/,'');
+          if(/^(?:\[?(?:시스템|system|공지)(?:\]|[:：])|(?:\[|\*)?.{1,45}(?:님이 |님께서 ).{0,25}(?:들어왔|나갔|퇴장|입장|초대)|\[.{1,44}(?:has deleted a (?:photo|message)|님이 .{0,10}삭제)|(?:안 )?읽음(?:\s|$)|^\d+명이 읽음|^(?:[-─]+\s*)?\[?\d{4}[./년-]\s*\d{1,2}[./월-]\s*\d{1,2}(?:일|$|\]|\s*(?:\(|[월화수목금토일]요일|[-─])))/iu.test(l))return {event:true};
+          if(/^\[?(?:사진|이미지|첨부(?:파일)?|photo|file|attachment|image)\s*[:：\]]|^!\[/i.test(l))return {attachment:true};
+          if(/^\[[^\]]+\]\s*(?:[🟢🔴🟡⚫]|\(\d+\)$)/u.test(l)||/^(?:📱|💬)/u.test(l))return {break:true};
+          const tm=l.match(time),rest=tm?l.slice(tm[0].length):l;
+          const a=rest.match(speaker),timed=!a&&tm&&rest.match(/^([\p{L}\d_.-]{1,24})(?:\s{2,}|$)/u);
+          const name=(a?.[1]||a?.[2]||a?.[3]||timed?.[1]||'').trim();
+          if(/^[-•]|[\[\]·]|^\d+[.\/_]/.test(name)||(!a?.[1]&&/^[A-Z]$/.test(name)&&/^[A-Z]:[\\/]/.test(rest))||!name||/^(?:부재중 전화|날씨|인물|번호|통화 기록|채팅|연락처|위치|전화|가격|발신인|수신인|상태창|친밀도|설정|최근 통화|작업|사용자|총자산|소지품|관계|주소록|시간대|참여자|평점|금액|잔액|비고|통계|특이사항|일시|작성일|설정값|내용 요약|날짜 및 시간)$/.test(name)||reserved.test(name)||!/\p{L}/u.test(name)||/^[\d.:/ -]+$|[=;{}()]/.test(name))return {t};
+          const marker=(a||timed)[0],label=!!tm||!!a?.[1]||!!a?.[2];
+          if(a?.[1]&&rest.length>marker.length&&!/[:：｜|]/.test(marker)&&!/^\[[^\]]+\]\s+\S/.test(rest))return {t};
+          if(a?.[3]&&/^\s*\|.*\|/.test(rest.slice(name.length)))return {t};
+          return {name,label,prefix:s.indexOf(rest)+marker.length,inline:rest.length>marker.length}
+        });
+        // Require recurring turn structure before interpreting ambiguous field labels.
+        const candidates=rows.filter((r,i)=>r.name&&(r.inline||rows[i+1]?.t||rows[i+1]?.attachment));
+        const names=new Set(candidates.map(r=>r.name)),marked=candidates.filter(r=>r.label).length;
+        const conversation=type==='chat'||(type==='general'||type==='phone')&&
+          (marked>=2&&marked===candidates.length&&(names.size>=2||marked>=3)||candidates.length>=3&&names.size>=2&&names.size<candidates.length&&candidates.every(r=>r.inline)&&names.size<=Math.ceil(candidates.length*.75)&&!lines.some(l=>l.kinds.includes('표 후보')));
+
+        let turn=null;
+        const byName=new Map();
+        for(let i=0;i<lines.length;i++){
+          const line=lines[i],r=rows[i],t=text.slice(line.start,line.end).trim();
+          if(r.break||line.boundary||!t)turn=null;
+          if(r.break||!t)continue;
+          if(conversation&&r.event){
+            const inTurn=turn&&/삭제|has deleted/i.test(t);
+            media[i]={role:'event',turn:inTurn?turn:null};
+            if(!inTurn)turn=null;
+            continue
+          }
+          if(conversation&&r.name&&(r.label||candidates.length>=2||type==='chat')){
+            if(!byName.has(r.name))byName.set(r.name,byName.size);
+            turn={start:i,name:r.name,speaker:byName.get(r.name),self:/^(나|본인|me|나 자신)$/i.test(r.name)};
+            media[i]={role:'message',turn,prefix:r.prefix};continue
+          }
+          if(turn){media[i]={turn,role:r.attachment?'attachment':'continuation'};continue}
+          const bare=t.replace(/^[#*\s]+/,'');
+          let role;
+          if(type==='sns'||type==='board'||/^(?:댓글|답글|작성자|조회|좋아요|└|↳)/.test(bare)){
+            if(/^(?:↳|└└|답글\s*[:：])/.test(bare))role='reply';
+            else if(/^(?:댓글\s*\d*\s*[:：]|└\s|ㄴ\s)/.test(bare))role='comment';
+            else if(/^(?:작성자|글쓴이)\s*[:：]|^@[\w.]+(?:\s|$)/.test(bare))role='poster';
+            else if(/^(?:조회(?:수)?|추천|좋아요|[♥❤💬])\s*[:：\d]/u.test(bare))role='metric';
+            else if(type==='sns'&&/^#[\p{L}\d_]/u.test(t))role='hashtag';
+            else if(/^제목\s*[:：]/.test(bare))role='subject'
+          }
+          if((type==='phone'||type==='pc')&&device.test(t))role='device';
+          if((type==='doc'||type==='report')&&/^(?:◽.{1,36}◽|【[^】]{1,55}】|■\s+.{1,48})$/u.test(t))role='subject';
+          if(role)media[i]={role}
+        }
+        return media
+      }
       const info=(()=>{
         const version='1',headers=/^(문서명|편지 제목|표제|제목|Title)\s*[:：]\s*(.+)$/i;
         const exactTitle=/(?:문서명|편지 제목|표제|제목|Title|Subject)\s*[:：]/i;
@@ -9371,6 +9559,7 @@ function parse(field,known){
           const chat=type==='chat'||body.hints.includes('chat');
           const board=type==='board'||/게시판|커뮤니티|조회.{0,18}추천/.test(top);
           const sns=type==='sns'||/^@[\w.]+.*(?:시간 전|좋아요|팔로)/m.test(top);
+          const media=mediaRows(text,lines,type);
           const postMode=board||sns,personal=!device&&!postMode&&!chat;
           const mail=personal&&(type==='letter'||body.hints.includes('letter')||/^(?:Dear\s|수신인\s*[:：]|발신인\s*[:：])/im.test(top));
           const doc=personal&&(type==='doc'||type==='report'||/보고서|작성일|기록 담당/.test(top));
@@ -9415,6 +9604,16 @@ function parse(field,known){
               if(!paragraph||paragraph.until!==i)paragraph=node('문단',i,'연속된 일반 행',code||area);
               paragraph.until=i+1
             }
+            const mediaRow=media[i];
+            if(mediaRow?.role==='message'){
+              message=node('메시지',i,'화자와 발화 범위',section);
+              fact('대화 참여자',mediaRow.turn.name,i,'화자 표기',false,message)
+            }else if(mediaRow?.role==='event'){
+              node(/읽음/.test(s)?'읽음 표시':'시스템 안내',i,'대화 구분 표지',mediaRow.turn?message:null);if(!mediaRow.turn)message=null
+            }else if(mediaRow?.turn&&message){
+              message.until=i+1;
+              if(mediaRow.role==='attachment')node('첨부 설명',i,'첨부 표기',message)
+            }
             if(quoted||line.split||body.decision==='no_record')continue;
             if(k.includes('목록')||k.includes('체크'))node(k.includes('체크')?'체크 항목':'목록 항목',i,'목록 표지',code||area);
             const plain=s.replace(/^[📱📲📁📂✉️\s*#│┃║]+/u,'').replace(/[│┃║*]+$/,'').trim();
@@ -9433,15 +9632,6 @@ function parse(field,known){
               if((m=s.match(/[\p{L}\p{N}_.-]+\.(?:txt|pdf|docx?|xlsx?|jpe?g|png|mp3|zip|exe|log)\b/iu)))
                 fact('파일명',m[0],i,'확장자 표기',false,section);
               if(/🔋|\d{1,3}%.*충전/.test(s))node('기기 상태',i,'충전 표시',section)
-            }
-            if(chat){
-              if(/님이.{0,45}(?:입장|퇴장|초대|나갔)|^\[시스템\]/.test(s)){node('시스템 안내',i,'시스템 표지');message=null}
-              else if(/명이 읽음|^읽음|^안 읽음/.test(s))node('읽음 표시',i,'수신 표지',message);
-              else if((m=s.match(/^\[([\p{L}\d_. -]{1,20})\]\s*(?:[:：]|$)|^([\p{L}\d_. -]{1,20})\s+\|\s+\[|^\d\d?:\d\d\s+([^\s]{1,16})\s{2,}/u))&&
-                 !/(?:시스템|파일|사진|알림|공지|메시지|상태)/.test(m[1]||m[2]||m[3])){
-                message=node('메시지',i,'화자 표기 후보',section);
-                fact('대화 참여자',m[1]||m[2]||m[3],i,'메시지 표기',false,message)
-              }
             }
             if(postMode){
               if(sns&&(m=plain.match(/^@([\w.]{1,32})(?=\s|$)/))){
@@ -9497,7 +9687,7 @@ function parse(field,known){
               reasons.push(role+' 대표 근거 부족');for(const f of group)f.state='후보'
             }
           }
-          return {version,type,role:body.role,lines,relations,nodes,facts,values,reasons}
+          return {version,type,role:body.role,lines,relations,nodes,facts,values,reasons,media}
         }
         function analyze(row,type,body){
           try{
@@ -9635,7 +9825,7 @@ function parse(field,known){
             if(l.start!==pos||l.end<pos||l.next<l.end||l.next>text.length||
                 l.spans.reduce((n,p)=>n+p.end-p.start,0)!==l.next-pos)throw Error('본문 좌표');
             const s=text.slice(pos,l.end);
-            rows.push({s,t:s.trim(),start:pos,next:l.next,tags:l.kinds,split:l.split,boundary:l.boundary});
+            rows.push({s,t:s.trim(),start:pos,next:l.next,media:d.media?.[rows.length],tags:l.kinds,split:l.split,boundary:l.boundary});
             pos=l.next
           }
           if(pos!==text.length)throw Error('본문 길이');
@@ -9664,16 +9854,37 @@ function parse(field,known){
                   sub.some(r=>/[A-Z]:\\|📂|📧|검색 기록|search history/i.test(r.t));
                 const conversation=sub.some(r=>/^\[?댓글|조회\s*\d|[♥❤].*💬|좋아요\s*\d/.test(r.t))&&
                   sub.filter(r=>/^(?:[-•ㄴ↳└]\s*)?\[[^\]]{1,30}\]\s*[:：]/.test(r.t)).length>=2;
-                const recover=c&&!c.closed&&end===rows.length&&(system||conversation);
+                const turns=sub.filter(r=>r.media?.role==='message').length;
+                const posts=sub.filter(r=>['poster','reply','comment','metric'].includes(r.media?.role)).length;
+                const record=turns>=2||posts>=2||conversation||system||
+                  sub.filter(r=>r.media?.role==='device').length>=2;
+                const recover=c&&!c.closed&&(end===rows.length||turns>=3&&rows[end]?.boundary)&&(system||conversation||turns>=2);
                 const risky=inside||!c?.closed&&!recover||c.until>limit||a.split||!sub.some(r=>r.t)||
-                  /^(?:js|javascript|ts|typescript|py|python|html|css|xml|svg|java|c\+*|c#|diff|json|sh|bash|sql|yaml|toml|rust|go|php|ruby|jsx|tsx)$/i.test(label)||
-                  sub.some(r=>r.split||r.boundary||fence.test(r.t)||source.test(r.t));
+                  program.test(label)||sub.some(r=>r.split||r.boundary||fence.test(r.t));
                 if(risky){i=group('code',i,end,'소스·중첩·미완성 또는 경계 보호');continue}
-                const format=system||/^(text|plaintext)$/i.test(label)&&sub.some(r=>/^(?:#{1,6} |[-•] |\|.*\||[\p{L} ]{1,15}[:：] )/u.test(r.t));
+                // End punctuation and a translated exclamation can resemble source code.
+                // Relax only with independent medium evidence. Isolate bounded code lines.
+                let uncertain=false;
+                for(const r of sub){
+                  if(!source.test(r.t))continue;
+                  if(record&&(
+                    r.media?.turn&&/^\.{0,3}\p{L}[\p{L}’'.!-]*\s+\([^()]*[ㄱ-ㅎㅏ-ㅣ가-힣][^()]*\)[.!?]*$/u.test(r.t)||
+                    /[가-힣][^;{}]*;{2,}$/.test(r.t)||
+                    r.media?.role==='comment'&&/[가-힣]/.test(r.t)&&!/[\x60{}=]/.test(r.t)))continue;
+                  if(record&&/^(?:const|let|var|return|import|export)\s+[^{}]+;\s*$/.test(r.t))r.literalCode=true;
+                  else uncertain=true
+                }
+                if(uncertain){i=group('code',i,end,'프로그래밍 문법 또는 불확실한 구조');continue}
+                const format=system||
+                  /^(text|plaintext)$/i.test(label)&&sub.some(r=>/^(?:#{1,6} |[-•] |\|.*\||[\p{L} ]{1,15}[:：] )/u.test(r.t));
                 group('fence',i,i+1,format?'형식 표지와 내부 문서 구조 일치':label?'정보행 보존':'시작 경계',
                   {skip:!label||format,marker:m[1].length});
                 range(i+1,recover?end:end-1,true);
                 i=recover?end:group('fence',end-1,end,'닫힘 확인',{skip:true});continue
+              }
+              if(a.literalCode){
+                let j=i+1;while(j<limit&&rows[j].literalCode)j++;
+                i=group('code',i,j,'내부 소스 보존');continue
               }
               if(pipe(t)){
                 let j=i+1;while(clear(j)&&pipe(rows[j].t))j++;
@@ -9703,6 +9914,7 @@ function parse(field,known){
                 }
               }
               let kind=classify(a);
+              if(a.media?.turn&&['text','field','quote'].includes(kind))kind='text';
               let j=i+1;
               if(kind==='art')while(clear(j)&&!fence.test(rows[j].t)&&!pipe(rows[j].t)&&!corners[rows[j].t[0]]&&classify(rows[j])==='art')j++;
               // A nearby illustration can flag an entire sentence. Keep single
@@ -9771,9 +9983,18 @@ function parse(field,known){
           if(!layout||layout.error)return literal(layout?.error||'기본 독서');
           try{
             const {groups,rows}=layout;
+            let turn=null,holder;
             for(const g of groups){
               const k=g.kind,pan=k==='art'||k==='code',grid=k==='table';
-              const block=add(frag,k);
+              const mark=rows[g.i].media,owner=!pan&&!grid&&k!=='box'&&mark?.turn;
+              if(owner&&owner!==turn){
+                holder=add(frag,'turn');
+                holder.classList.add('mb-speaker-'+(owner.speaker%6));
+                if(owner.self)holder.classList.add('mb-self')
+              }
+              turn=owner;
+              const block=add(owner?holder:frag,k);
+              if(mark&&!pan&&!grid&&k!=='box')block.classList.add('mb-role-'+mark.role);
               if(pan||grid){
                 block.tabIndex=0;
                 block.setAttribute('aria-label',grid?'표':'원형 보호 구역')
@@ -9790,7 +10011,18 @@ function parse(field,known){
                 if(start!==pos)throw Error('행 순서');
                 const line=add(block,'line');line.dataset.at=start;
                 if(pan||k==='literal')put(line,s);
-                else if(k==='fence'){
+                else if(r.media?.prefix&&k==='text'){
+                  const n=r.media.prefix;
+                  const prefix=s.slice(0,n),marker=prefix.match(/^\s*>\s*/)?.[0]||'';
+                  put(line,marker,'syntax');
+                  const label=prefix.slice(marker.length);
+                  if(label.startsWith('**')&&label.indexOf('**',2)>2){
+                    const cut=label.indexOf('**',2);
+                    put(line,'**','syntax');put(line,label.slice(2,cut),'speaker');
+                    put(line,'**','syntax');put(line,label.slice(cut+2))
+                  }else put(line,label,'speaker');
+                  inline(line,s.slice(n))
+                }else if(k==='fence'){
                   const cut=g.skip?s.length:lead+g.marker;
                   put(line,s.slice(0,cut),'syntax');put(line,s.slice(cut))
                 }else if(k==='rule'||grid&&i===g.i+1)put(line,s,'syntax');
@@ -9836,7 +10068,7 @@ function parse(field,known){
     })();
 
     return {presentation,types,blank,shared,read,write,prefix,ownerOf,shareable,scan,groups,project,classifyDiary,update,checkData,
-      mergeShared,mergeRoom,recordCount,compact,originals,materialize,recover,protect,matches,parse,known,classify,detectorR2};
+      eligible,movement,medium,configureRules,moveStored,undoStored,mergeShared,mergeRoom,recordCount,compact,originals,materialize,recover,protect,matches,parse,known,classify,detectorR2};
   })();
 
 
@@ -10069,7 +10301,7 @@ function parse(field,known){
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.8.7',minReader:'0.8.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.8.8',minReader:'0.8.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -13772,6 +14004,10 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
         s.folioScan=z;s.pendingRecords=plan.unknown;
         s.folioNotice='일기 '+indexed.stats.added+'편 · 그 외 기록 '+plan.added+'건 추가'+(plan.updated?' · 이어쓰기 '+plan.updated+'건':'')+(plan.unknown?' · 단축어 '+plan.unknown+'개 확인':'')+(plan.held?' · 연결 확인 '+plan.held+'건':'');
 
+        if(plan.moves.length){
+          s.batch=plan.moves;
+          s.folioNotice+=' · 기존 '+plan.moves.length+'건 변경 (단축어에서 되돌리기 가능)'
+        }
         s.picks=result.picks;
         const d=s.book.delta,stats=indexed.stats;
         s.notice=(current.d.partial?'최근 갱신':'전체 확인')+' 저장 완료 · 새 일기 '+stats.added+'편 · 변경 '+stats.changed+'편 · 전체 '+stats.total+'편'+
@@ -14706,7 +14942,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.8.7',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.8.8',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -15270,7 +15506,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.8.7',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.8.8',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -15311,7 +15547,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 function icon(k){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(k=='more'?3.5:1.7)+'" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[k]+'"/></svg>'}
 function btn(a,t,k='',c='',only=false,off=false){return '<button data-a="'+a+'" class="'+c+'" '+(off?'disabled':'')+(only?' aria-label="'+t+'" title="'+t+'"':'')+'>'+(k?icon(k):'')+(only?'':t)+'</button>'}
 const logo='<svg class=brand viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="#7964d5"/><path d="M6 12q8 0 11 5v11Q13 24 6 24" fill="white"/><path d="M30 12q-8 0-11 5v11q4-4 11-4" fill="#cbeaff"/><path d="M18 14Q17 6 25 6Q25 12 18 14" fill="white"/></svg>'
-Object.assign(paths,{home:'M3 10l9-8 9 8v11h-6v-7H9v7H3Z',plus:'M5 12h14M12 5v14',up:'M5 13l7-7 7 7M12 6v15',down:'M5 9l7 7 7-7',heart:'M12 21C-8 9 7-1 12 7c5-8 20 2 0 14Z',chat:'M21 11A9 8 0 1 1 5 16L3 21l7-2M21 11v1',share:'M4 13v8h16v-8M12 16V3m-5 5 5-5 5 5',lock:'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',gear:'M10 2h4l1 3 3 1 2-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'})
+Object.assign(paths,{home:'M3 10l9-8 9 8v11h-6v-7H9v7H3Z',plus:'M5 12h14M12 5v14',up:'M5 13l7-7 7 7M12 6v15',down:'M5 9l7 7 7-7',heart:'M12 21C-8 9 7-1 12 7c5-8 20 2 0 14Z',chat:'M21 11a9 8 0 1 0-15 6L4 21l6-2a9 8 0 0 0 11-8ZM8 11h.1m3.9 0h.1m3.9 0h.1',share:'M4 13v8h16v-8M12 16V3m-5 5 5-5 5 5',lock:'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',gear:'M10 2h4l1 3 3 1 2-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'})
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const B=btn,I=(a,t,k,c='',off=false)=>B(a,t,k,'icon '+c,true,off)
 const sea='<svg class=scenery viewBox="0 0 620 164" preserveAspectRatio="xMaxYMid slice" aria-hidden=true><defs><linearGradient id=s x2="0" y2="1"><stop stop-color="#c4d7ff"/><stop offset=".65" stop-color="#fbe6f4"/><stop offset="1" stop-color="#f6eafc"/></linearGradient></defs><path fill="url(#s)" d="M0 0h620v164H0z"/><circle cx="392" cy="71" r="34" fill="#fffcf0"/><path fill="#c1c0ee" d="M0 50Q180 32 317 112L460 95 589 43 620 79V135H0"/><path fill="#a2b1ec" d="M0 56Q230 80 263 114L320 118 480 95Q567 57 620 62V133H0"/><path fill="#99bcf3" d="M0 112H620v55H0"/><path stroke="white" opacity=".85" stroke-width="2" d="M316 116h135m-86 6h53m-79 8h102m-86 10h39m-70 8h105m-66 10h30m-195-24h65m-19-14h54"/><path fill="#676aa9" d="M620 80Q560 83 522 107L471 120l-42 29 191 23Z"/><path fill="#454c85" d="M620 104Q500 150 403 167h217"/><g transform="translate(480 28)"><path fill="#fffafc" d="M9 29H31L37 88H2Z"/><path fill="#d1d6f1" d="M23 30h8l6 58H26"/><path fill="#7768ae" d="M4 65h30l1 12H3zM8 37h23l2 12H6z"/><path fill="#50527e" d="M2 27h36v5H2zM9 25V12h22v13zM4 12L20 1l16 11zM15 88V74h8v14"/><path fill="#fff3bd" d="M12 15h8v9h-8zm11 0h5v9h-5z"/></g><path d="M277 42q9-3 15 5 2-11 14-11m9-13q5 0 9 5 2-7 10-8m-85 40q5 0 9 4 2-6 9-7" fill="none" stroke="#616699" stroke-width="2.5" stroke-linecap="round"/></svg>'
@@ -15323,12 +15559,17 @@ file:'<rect x="19" y="14" width="52" height="59" rx="5" fill="#8bafe0" transform
 }
 function artOf(c){return '<svg class=art viewBox="0 0 100 80" aria-hidden=true>'+objects[c.pic]+'</svg>'}
 paths.mail='M2 4h20v16H2zM2 5l10 8L22 5';
-sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"Malgun Gothic\",sans-serif;letter-spacing:-.025em;color:#25293e}\nbutton,input,select{font:inherit;letter-spacing:inherit;color:inherit;min-width:0}button,select{cursor:pointer;touch-action:manipulation}button{background:none;border:none;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;padding:0 13px;min-width:46px;font-weight:600;flex-shrink:0}button:not(:disabled):hover{color:var(--v,#5b43b4);background-color:var(--pale,#eeecff)}button:disabled{opacity:.35;cursor:default}:focus-visible{outline:3px solid #9587ec;outline-offset:-2px}\nsvg{height:20px;width:20px;vertical-align:middle;flex:none}h1,h2,h3,p{margin:0}h1{font-size:28px;letter-spacing:-.055em;line-height:1.4}h2{font-size:21px;line-height:1.4}h3{font-size:16px}small,.sub{color:var(--mut);font-size:14px;font-weight:400}.row,header,footer,nav{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.cut{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#app{--bg:#fff;--ink:#25293e;--mut:#646a82;--line:#e7e8f1;--v:#6049bb;--pale:#f0eeff;--soft:#f7f8fd;--paper:#fff;--read:#25283b;--shade:#565d78;--cta:#6851c8;--on:#fff;--dim:#9197b5;position:relative;display:flex;flex-direction:column;flex:1;min-height:0;max-height:885px;width:min(1120px,100%);border-radius:24px;box-shadow:0 20px 70px #35387020;overflow:hidden;container-type:inline-size;color:var(--ink);background:var(--bg)}\n#app.compact{max-width:968px;max-height:707px}#app.phone{max-width:390px;max-height:844px}#app.dark{color-scheme:dark;--bg:#222437;--ink:#f4f4ff;--mut:#bcc1da;--line:#40435c;--v:#c2b5ff;--soft:#292c43;--pale:#3a3660;--read:#f1efff;--shade:#c4c8e1;--cta:#b8abff;--on:#25223f}\nheader{height:71px;flex:none;padding:0 24px 0 29px;border-bottom:1px solid var(--line);font-size:14px}header .name{font-weight:800;font-size:21px;letter-spacing:-1.3px}.brand{width:34px;height:34px}.room{margin-left:16px;padding-left:20px;border-left:1px solid var(--line);color:var(--mut)}header button{padding:0 10px}header .exit{margin-left:22px;color:var(--mut);position:relative;font-weight:500}header .exit:before{content:'';position:absolute;left:-16px;width:1px;height:20px;background:var(--line)}header .exit:hover{color:#a03d61;background:#ffeef1}.exit svg{width:18px}.primary,button.primary:hover:not(:disabled){background:var(--cta);color:var(--on);font-weight:700;padding:0 20px;min-height:50px}.primary:hover{filter:brightness(1.06)}.accent{color:var(--v)}.tint{background:var(--pale);color:var(--v)}.soft{background:var(--soft)}.smallOnly{display:none}.scroll,article{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#9396bf70 transparent;overflow-wrap:anywhere}main,section,aside{display:flex;flex:1;min-height:0;min-width:0}section,aside{flex-direction:column}\n.arrival{flex:0 0 39%;border-radius:21px;overflow:hidden;position:relative;isolation:isolate;margin:20px 0 20px 20px;padding:40px 29px;display:flex;flex-direction:column;background:linear-gradient(158deg,#f0ecff,#e3edff 50%,#c4d7ff);color:#292851}\n.arrival h1{font-size:clamp(26px,3.15cqw,32px);line-height:1.42;margin:15px 0}.arrival p{font-size:15px;color:#505578;line-height:1.8;word-break:keep-all}.arrival .tag{font-size:13px;font-weight:700;color:#6553b6;display:flex;align-items:center;gap:6px}.scenery{width:100%;height:46%;position:absolute;bottom:0;left:0;z-index:-1;mask-image:linear-gradient(transparent,#000 39%)}.arrival .scenery{height:min(53%,289px)}.arrival .tag svg{width:19px}\n.setup{padding:28px 40px 0;display:flex;flex-direction:column}.selecthead{margin:0 0 13px}.selecthead h2{margin-bottom:6px}.pick{display:flex;align-items:center;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.pick:last-child{border-bottom:0}.pick label{display:flex;align-items:center;gap:13px;font-size:16px;min-height:49px;flex:1;cursor:pointer;min-width:0}.pick small{font-size:13px}.pick input{width:21px;height:21px;flex:none;accent-color:#6a53c9;cursor:pointer;margin:0 1px}.pick select{width:130px;max-width:42%;height:46px;padding:0 11px;border-radius:11px;font-size:14px;border:1px solid var(--line);background-color:var(--bg)}.pick.off{color:var(--mut)}.pick.off select{opacity:.67}.legend{font-size:12px;color:var(--mut);justify-content:space-between;padding-right:47px;margin:6px 0 0}.go{padding:16px 40px 26px;flex:none}.go button{width:100%}.go .sub{font-size:13px;text-align:center;display:block;margin-top:10px}.go .sub:empty{display:none}.progress{min-height:0;margin:auto;width:min(400px,100%);padding:25px;text-align:center}.progress .brand{width:59px;height:59px;margin-bottom:15px}.progress h2{margin:10px 0}.track{height:8px;background:var(--pale);margin:22px 0 13px;border-radius:10px;overflow:hidden}.track i{display:block;height:100%;background:#8069e1;transition:width .3s;border-radius:10px}.progress .primary{margin-top:22px}\n.home{max-width:873px;width:100%;margin:0 auto;padding:clamp(22px,5vh,55px) 34px 28px}.home h1{font-size:26px}.home .heading{margin-bottom:23px}.home h1 small{font-size:15px;margin-left:10px;color:var(--mut);letter-spacing:0}.grid{display:grid;gap:16px;grid-template-columns:1fr 1fr}.art{width:58px;height:50px}.tile{min-width:0;display:flex;position:relative;justify-content:flex-start;gap:17px;padding:25px 22px;min-height:142px;background:var(--tone);border-radius:19px;text-align:left;color:#272941}.tile .art{width:91px;height:82px;filter:drop-shadow(0 6px 5px #3e45651a)}.tile strong{display:block;font-size:20px;line-height:1.4}.tile small{display:block;color:#575c79;font-size:15px;margin-top:6px}.tile>svg:last-child{color:#717793;width:17px}.tile:hover:not(:disabled){background:var(--tone);color:#3f327b;box-shadow:inset 0 0 0 2px #8174ca73}.dark .tile{background:color-mix(in srgb,var(--tone) 12%,var(--bg));color:var(--ink)}.dark .tile small,.dark .tile>svg:last-child{color:var(--mut)}.dark .tile:hover:not(:disabled){background:var(--pale);color:var(--ink)}.home .all{padding:0 16px}.home .edit{margin-top:16px;color:var(--mut)}.notice{color:var(--v);background:var(--pale);font-size:14px;border-radius:12px;padding:10px 14px;margin-bottom:15px}.breadcrumbs{font-size:14px;padding:0 20px;min-height:54px;flex:none;border-bottom:1px solid var(--line)}.breadcrumbs button{color:var(--v)}.breadcrumbs>svg{width:15px;color:var(--mut)}\naside{flex:0 0 330px;background:var(--soft);border-right:1px solid var(--line)}.tools{padding:18px 18px 10px}.tools small{font-size:13px}.tools .row:first-child{margin-bottom:12px}.search{background:var(--bg);border:1px solid var(--line);border-radius:13px;padding:0 12px;color:var(--mut)}.search input{width:100%;height:45px;border:0;background:none;outline:0;font-size:16px;color:var(--ink)}.search:focus-within{border-color:var(--v)}.items{padding:0 10px 24px;flex:1}.item{width:100%;text-align:left;padding:14px 13px;border-radius:15px;gap:5px;margin:2px 0;display:flex}.item small{display:block;font-size:13px}.item b{font-size:16px;margin:4px 0;display:block}.item svg{color:var(--mut);width:16px}.item .badge{color:var(--v);font-size:12px;margin-right:6px;font-weight:700}.current{background:var(--pale)}.current b{color:var(--v)}.empty{padding:40px 10px;text-align:center;color:var(--mut)}\n.reader{background:var(--paper);color:var(--read);position:relative}article{flex:1;scroll-padding:18px;overflow-anchor:none}.page{margin:auto;max-width:calc(625px + var(--pad)*2);padding:34px var(--pad) 45px}.title{margin-bottom:26px;position:relative;isolation:isolate}.title .over{font-size:13px;font-weight:700;color:var(--v);margin-bottom:11px}.title small{color:var(--shade)}.title h1{margin-bottom:10px;font-size:clamp(23px,2.55cqw,29px)}.diary .title{padding:16px 0}.diary h1{font-family:Batang,\"바탕\",serif}.sky{position:absolute;top:0;right:0;width:53%;height:100%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 85%);opacity:.72}.dark .sky{opacity:.18}.prose{font-size:var(--size);font-family:var(--font);line-height:var(--lh);word-break:keep-all;overflow-wrap:anywhere;letter-spacing:-.014em}.prose p{white-space:pre-wrap;margin-bottom:var(--gap)}.prose h3{font-size:.97em;margin:1.4em 0 .45em}.prose p:last-child{margin-bottom:0}mark{background:#ffe692;color:#352f41;border-radius:3px}\nfooter{justify-content:space-between;background:var(--paper);padding:5px 18px calc(5px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none;gap:4px;font-size:14px}footer small{font-variant-numeric:tabular-nums;color:var(--shade);font-size:13px;white-space:nowrap}footer .tohome{color:var(--v);background:var(--pale);margin-right:auto}footer button{min-height:48px}.up{position:absolute;right:12px;bottom:72px;background:var(--paper);border:1px solid var(--line);border-radius:50%;box-shadow:0 3px 13px #41436d16;padding:0}.up[hidden]{display:none}\n@container(max-width:800px){header{height:61px;padding:0 13px;gap:5px}header .exit{margin-left:18px}header .exit:before{left:-12px}header .room{padding-left:10px;margin-left:6px}.brand{width:29px;height:29px}header .name{font-size:18px}.arrival,.large{display:none}.smallOnly{display:flex}.setup{padding:18px 22px 0}.setup h1{font-size:23px;margin-bottom:6px}.setup .sub{display:block;font-size:14px;word-break:keep-all}.go{padding:12px 22px calc(17px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}.selecthead{margin-bottom:12px}.legend{margin-top:16px}.pick{padding-block:6px}.pick label{gap:10px}.home{padding:22px}.home .heading{margin-bottom:16px}.home h1{font-size:22px}.tile{padding:17px;gap:10px}.tile .art{width:68px;height:62px}.tile strong{font-size:17px}aside{flex:1;border:0}.tools{padding:16px}.items{padding:0 9px 25px}.item{padding:12px 13px}.item b{font-size:16px}.page{padding-block:21px 35px}.diary .title{padding-block:10px}.title{margin-bottom:20px}.title .over{margin-bottom:6px}.veil{align-items:flex-end}.panel{width:100%;border-radius:21px 21px 0 0}.live .panel{max-height:57%}.panel .head{padding:10px 17px 5px}.panel .scroll{padding:0 17px 6px}.panel .done{padding:8px 17px calc(10px + env(safe-area-inset-bottom))}.control{margin:4px 0}.control button{min-height:44px}footer{padding-inline:12px}.reader .up{display:none}.back{padding:0 7px;font-size:15px;color:var(--v);max-width:46%;gap:3px}.back svg{width:18px}.topname{font-size:13px;color:var(--mut)}}\n@container(max-width:560px){.grid{gap:11px}.tile{flex-direction:column;align-items:flex-start;padding:16px;gap:9px;min-height:148px}.tile .art{align-self:center;width:77px;height:65px}.tile>svg:last-child{position:absolute;right:11px;bottom:26px}.tile small{margin-top:1px;font-size:14px}.home{padding:18px 16px}.home .all{padding:0 11px;font-size:14px}.home h1 small{display:none}.home .edit{font-size:14px}.setup{padding:20px 17px 0}.go{padding-inline:17px}.pick select{width:113px}.legend{padding-right:30px}.pick label{font-size:15px}.pick small{font-size:12px}.topname,.hidePhone{display:none}header{padding-inline:10px}header button{padding:0 7px;gap:4px}header .room{font-size:12px;margin-left:4px;padding-left:8px}header .exit{margin-left:18px}header .exit:before{left:-12px}.back{font-size:14px}.search input{height:44px}footer button{padding:0 10px;gap:5px}.tools .row:first-child{margin-bottom:9px}.item .badge{font-size:12px}.prose{word-break:normal}.control .row{gap:4px}.panel .scroll{padding-inline:14px}.panel .head{padding-inline:14px}.panel .done{padding-inline:14px}}\n@container(max-width:358px){.pick label{gap:7px;flex-wrap:wrap}.pick small{margin-left:2px}.pick select{width:99px;padding-inline:4px}.legend{padding-right:19px}.pick{gap:3px}.control button{min-width:44px}.home{padding-inline:12px}.tile{padding:13px}.tile .art{width:68px}.control{font-size:13px}.control output{min-width:41px}.setup h1{font-size:21px}.setup{padding-inline:13px}.go{padding-inline:13px}footer{padding-inline:8px}footer button{padding-inline:6px}.room{display:none}.back{font-size:13px;padding-inline:2px}.back svg{width:16px}.header button{padding:0 5px}.settings svg{width:18px}.exit svg{display:none}.control .row{gap:3px}}\n@media(max-height:580px){.arrival{padding:18px 22px}.arrival h1{font-size:23px}.arrival .scenery{height:36%}.go{padding-block:8px}.lab{height:43px}.lab button{min-height:31px}}\n@media(prefers-reduced-motion:reduce){*{transition:none!important}}\n@container(max-width:800px){.selecthead .sub{display:none}.selecthead .smallOnly.sub{display:block}.legend{margin-top:5px}.setup h1{font-size:22px}}\n@container(max-width:358px){.setup h1{font-size:20px}.setup{padding-top:14px}.selecthead .smallOnly.sub{font-size:13px}.pick{padding-block:3px}.tile strong{font-size:16px}}\n@container(min-width:801px){footer{justify-content:flex-end}.setup{justify-content:safe center}}\n@media(max-height:475px){.arrival .scenery{display:none}.arrival p{font-size:13px}.arrival h1{margin:5px 0}.live .panel{max-height:94%}}\n#app{height:100%;max-height:none;width:100%;border-radius:0;box-shadow:none}\n[hidden]{display:none!important}.actions{flex-wrap:wrap;margin-block:12px}.fine{gap:6px}.fine button,.fine label{font-size:13px;min-height:44px;display:flex;align-items:center;gap:5px;padding-inline:6px}\n.pick b,.tile strong,.line{overflow-wrap:anywhere}.pick label{flex-wrap:wrap}.choice{border-bottom:1px solid var(--line)}\ninput[type=checkbox]{width:21px;height:21px;accent-color:var(--v)}\nselect{color:var(--ink)}.setup{flex:1}.setup>*{flex:none}.pick small{white-space:nowrap}.foot{padding:16px 0;font-size:14px;color:var(--mut)}\n.line,summary,.add{padding:12px 0;border-bottom:1px solid var(--line);min-height:50px;cursor:pointer}.line,.add{display:flex;align-items:center;gap:8px}\n.add input{flex:1;background:var(--soft);border:1px solid var(--line);padding:12px;border-radius:12px}\npre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;tab-size:4;user-select:text}\n.prose pre+pre{margin-top:var(--gap)}section>.actions{justify-content:center;margin:0;padding:0 8px;gap:4px}section>.actions button{font-size:13px;padding:0 8px}.aligned{font-family:monospace;letter-spacing:normal}.raw pre{font-family:monospace;white-space:pre;overflow:auto}\n.emblem{display:grid;place-items:center;width:73px;height:73px;border-radius:24px;background:#ffffff8c;color:#625ab1;flex:none}.emblem svg{width:38px;height:38px}\n@container(max-width:560px){.emblem{width:50px;height:50px}.emblem svg{width:27px;height:27px}.room{display:none}.heading{flex-wrap:wrap}.pick select{padding:0 5px}.tile strong{font-size:16px}.fine small{font-size:12px}.actions{gap:4px}.line{flex-wrap:wrap}.home{padding:16px}header{gap:2px}.fine{flex-wrap:wrap}.pick{gap:5px}}\n";
+sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"Malgun Gothic\",sans-serif;letter-spacing:-.025em;color:#25293e}\nbutton,input,select{font:inherit;letter-spacing:inherit;color:inherit;min-width:0}button,select{cursor:pointer;touch-action:manipulation}button{background:none;border:none;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;padding:0 13px;min-width:46px;font-weight:600;flex-shrink:0}button:not(:disabled):hover{color:var(--v,#5b43b4);background-color:var(--pale,#eeecff)}button:disabled{opacity:.35;cursor:default}:focus-visible{outline:3px solid #9587ec;outline-offset:-2px}\nsvg{height:20px;width:20px;vertical-align:middle;flex:none}h1,h2,h3,p{margin:0}h1{font-size:28px;letter-spacing:-.055em;line-height:1.4}h2{font-size:21px;line-height:1.4}h3{font-size:16px}small,.sub{color:var(--mut);font-size:14px;font-weight:400}.row,header,footer,nav{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.cut{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#app{--bg:#fff;--ink:#25293e;--mut:#646a82;--line:#e7e8f1;--v:#6049bb;--pale:#f0eeff;--soft:#f7f8fd;--paper:#fff;--read:#25283b;--shade:#565d78;--cta:#6851c8;--on:#fff;--dim:#9197b5;position:relative;display:flex;flex-direction:column;flex:1;min-height:0;max-height:885px;width:min(1120px,100%);border-radius:24px;box-shadow:0 20px 70px #35387020;overflow:hidden;container-type:inline-size;color:var(--ink);background:var(--bg)}\n#app.compact{max-width:968px;max-height:707px}#app.phone{max-width:390px;max-height:844px}#app.dark{color-scheme:dark;--bg:#222437;--ink:#f4f4ff;--mut:#bcc1da;--line:#40435c;--v:#c2b5ff;--soft:#292c43;--pale:#3a3660;--read:#f1efff;--shade:#c4c8e1;--cta:#b8abff;--on:#25223f}\nheader{height:71px;flex:none;padding:0 24px 0 29px;border-bottom:1px solid var(--line);font-size:14px}header .name{font-weight:800;font-size:21px;letter-spacing:-1.3px}.brand{width:34px;height:34px}.room{margin-left:16px;padding-left:20px;border-left:1px solid var(--line);color:var(--mut)}header button{padding:0 10px}header .exit{margin-left:22px;color:var(--mut);position:relative;font-weight:500}header .exit:before{content:'';position:absolute;left:-16px;width:1px;height:20px;background:var(--line)}header .exit:hover{color:#a03d61;background:#ffeef1}.exit svg{width:18px}.primary,button.primary:hover:not(:disabled){background:var(--cta);color:var(--on);font-weight:700;padding:0 20px;min-height:50px}.primary:hover{filter:brightness(1.06)}.accent{color:var(--v)}.tint{background:var(--pale);color:var(--v)}.soft{background:var(--soft)}.smallOnly{display:none}.scroll,article{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#9396bf70 transparent;overflow-wrap:anywhere}main,section,aside{display:flex;flex:1;min-height:0;min-width:0}section,aside{flex-direction:column}\n.welcomeArt{flex:0 0 39%;border-radius:21px;overflow:hidden;position:relative;isolation:isolate;margin:20px 0 20px 20px;padding:40px 29px;display:flex;flex-direction:column;background:linear-gradient(158deg,#f0ecff,#e3edff 50%,#c4d7ff);color:#292851}\n.welcomeArt h1{font-size:clamp(26px,3.15cqw,32px);line-height:1.42;margin:15px 0}.welcomeArt p{font-size:15px;color:#505578;line-height:1.8;word-break:keep-all}.welcomeArt .tag{font-size:13px;font-weight:700;color:#6553b6;display:flex;align-items:center;gap:6px}.scenery{width:100%;height:46%;position:absolute;bottom:0;left:0;z-index:-1;mask-image:linear-gradient(transparent,#000 39%)}.welcomeArt .scenery{height:min(53%,289px)}.welcomeArt .tag svg{width:19px}\n.setup{padding:28px 40px 0;display:flex;flex-direction:column}.selecthead{margin:0 0 13px}.selecthead h2{margin-bottom:6px}.pick{display:flex;align-items:center;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.pick:last-child{border-bottom:0}.pick label{display:flex;align-items:center;gap:13px;font-size:16px;min-height:49px;flex:1;cursor:pointer;min-width:0}.pick small{font-size:13px}.pick input{width:21px;height:21px;flex:none;accent-color:#6a53c9;cursor:pointer;margin:0 1px}.pick select{width:130px;max-width:42%;height:46px;padding:0 11px;border-radius:11px;font-size:14px;border:1px solid var(--line);background-color:var(--bg)}.pick.off{color:var(--mut)}.pick.off select{opacity:.67}.legend{font-size:12px;color:var(--mut);justify-content:space-between;padding-right:47px;margin:6px 0 0}.go{padding:16px 40px 26px;flex:none}.go button{width:100%}.go .sub{font-size:13px;text-align:center;display:block;margin-top:10px}.go .sub:empty{display:none}.progress{min-height:0;margin:auto;width:min(400px,100%);padding:25px;text-align:center}.progress .brand{width:59px;height:59px;margin-bottom:15px}.progress h2{margin:10px 0}.track{height:8px;background:var(--pale);margin:22px 0 13px;border-radius:10px;overflow:hidden}.track i{display:block;height:100%;background:#8069e1;transition:width .3s;border-radius:10px}.progress .primary{margin-top:22px}\n.home{max-width:873px;width:100%;margin:0 auto;padding:clamp(22px,5vh,55px) 34px 28px}.home h1{font-size:26px}.home .heading{margin-bottom:23px}.home h1 small{font-size:15px;margin-left:10px;color:var(--mut);letter-spacing:0}.grid{display:grid;gap:16px;grid-template-columns:1fr 1fr}.art{width:58px;height:50px}.tile{min-width:0;display:flex;position:relative;justify-content:flex-start;gap:17px;padding:25px 22px;min-height:142px;background:var(--tone);border-radius:19px;text-align:left;color:#272941}.tile .art{width:91px;height:82px;filter:drop-shadow(0 6px 5px #3e45651a)}.tile strong{display:block;font-size:20px;line-height:1.4}.tile small{display:block;color:#575c79;font-size:15px;margin-top:6px}.tile>svg:last-child{color:#717793;width:17px}.tile:hover:not(:disabled){background:var(--tone);color:#3f327b;box-shadow:inset 0 0 0 2px #8174ca73}.dark .tile{background:color-mix(in srgb,var(--tone) 12%,var(--bg));color:var(--ink)}.dark .tile small,.dark .tile>svg:last-child{color:var(--mut)}.dark .tile:hover:not(:disabled){background:var(--pale);color:var(--ink)}.home .all{padding:0 16px}.home .edit{margin-top:16px;color:var(--mut)}.notice{color:var(--v);background:var(--pale);font-size:14px;border-radius:12px;padding:10px 14px;margin-bottom:15px}.breadcrumbs{font-size:14px;padding:0 20px;min-height:54px;flex:none;border-bottom:1px solid var(--line)}.breadcrumbs button{color:var(--v)}.breadcrumbs>svg{width:15px;color:var(--mut)}\naside{flex:0 0 330px;background:var(--soft);border-right:1px solid var(--line)}.tools{padding:18px 18px 10px}.tools small{font-size:13px}.tools .row:first-child{margin-bottom:12px}.search{background:var(--bg);border:1px solid var(--line);border-radius:13px;padding:0 12px;color:var(--mut)}.search input{width:100%;height:45px;border:0;background:none;outline:0;font-size:16px;color:var(--ink)}.search:focus-within{border-color:var(--v)}.items{padding:0 10px 24px;flex:1}.item{width:100%;text-align:left;padding:14px 13px;border-radius:15px;gap:5px;margin:2px 0;display:flex}.item small{display:block;font-size:13px}.item b{font-size:16px;margin:4px 0;display:block}.item svg{color:var(--mut);width:16px}.item .badge{color:var(--v);font-size:12px;margin-right:6px;font-weight:700}.current{background:var(--pale)}.current b{color:var(--v)}.empty{padding:40px 10px;text-align:center;color:var(--mut)}\n.reader{background:var(--paper);color:var(--read);position:relative}article{flex:1;scroll-padding:18px;overflow-anchor:none}.page{margin:auto;max-width:calc(625px + var(--pad)*2);padding:34px var(--pad) 45px}.title{margin-bottom:26px;position:relative;isolation:isolate}.title .over{font-size:13px;font-weight:700;color:var(--v);margin-bottom:11px}.title small{color:var(--shade)}.title h1{margin-bottom:10px;font-size:clamp(23px,2.55cqw,29px)}.diary .title{padding:16px 0}.diary h1{font-family:Batang,\"바탕\",serif}.sky{position:absolute;top:0;right:0;width:53%;height:100%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 85%);opacity:.72}.dark .sky{opacity:.18}.prose{font-size:var(--size);font-family:var(--font);line-height:var(--lh);word-break:keep-all;overflow-wrap:anywhere;letter-spacing:-.014em}.prose p{white-space:pre-wrap;margin-bottom:var(--gap)}.prose h3{font-size:.97em;margin:1.4em 0 .45em}.prose p:last-child{margin-bottom:0}mark{background:#ffe692;color:#352f41;border-radius:3px}\nfooter{justify-content:space-between;background:var(--paper);padding:5px 18px calc(5px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none;gap:4px;font-size:14px}footer small{font-variant-numeric:tabular-nums;color:var(--shade);font-size:13px;white-space:nowrap}footer .tohome{color:var(--v);background:var(--pale);margin-right:auto}footer button{min-height:48px}.up{position:absolute;right:12px;bottom:72px;background:var(--paper);border:1px solid var(--line);border-radius:50%;box-shadow:0 3px 13px #41436d16;padding:0}.up[hidden]{display:none}\n@container(max-width:800px){header{height:61px;padding:0 13px;gap:5px}header .exit{margin-left:18px}header .exit:before{left:-12px}header .room{padding-left:10px;margin-left:6px}.brand{width:29px;height:29px}header .name{font-size:18px}.welcomeArt,.large{display:none}.smallOnly{display:flex}.setup{padding:18px 22px 0}.setup h1{font-size:23px;margin-bottom:6px}.setup .sub{display:block;font-size:14px;word-break:keep-all}.go{padding:12px 22px calc(17px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}.selecthead{margin-bottom:12px}.legend{margin-top:16px}.pick{padding-block:6px}.pick label{gap:10px}.home{padding:22px}.home .heading{margin-bottom:16px}.home h1{font-size:22px}.tile{padding:17px;gap:10px}.tile .art{width:68px;height:62px}.tile strong{font-size:17px}aside{flex:1;border:0}.tools{padding:16px}.items{padding:0 9px 25px}.item{padding:12px 13px}.item b{font-size:16px}.page{padding-block:21px 35px}.diary .title{padding-block:10px}.title{margin-bottom:20px}.title .over{margin-bottom:6px}.veil{align-items:flex-end}.panel{width:100%;border-radius:21px 21px 0 0}.live .panel{max-height:57%}.panel .head{padding:10px 17px 5px}.panel .scroll{padding:0 17px 6px}.panel .done{padding:8px 17px calc(10px + env(safe-area-inset-bottom))}.control{margin:4px 0}.control button{min-height:44px}footer{padding-inline:12px}.reader .up{display:none}.back{padding:0 7px;font-size:15px;color:var(--v);max-width:46%;gap:3px}.back svg{width:18px}.topname{font-size:13px;color:var(--mut)}}\n@container(max-width:560px){.grid{gap:11px}.tile{flex-direction:column;align-items:flex-start;padding:16px;gap:9px;min-height:148px}.tile .art{align-self:center;width:77px;height:65px}.tile>svg:last-child{position:absolute;right:11px;bottom:26px}.tile small{margin-top:1px;font-size:14px}.home{padding:18px 16px}.home .all{padding:0 11px;font-size:14px}.home h1 small{display:none}.home .edit{font-size:14px}.setup{padding:20px 17px 0}.go{padding-inline:17px}.pick select{width:113px}.legend{padding-right:30px}.pick label{font-size:15px}.pick small{font-size:12px}.topname,.hidePhone{display:none}header{padding-inline:10px}header button{padding:0 7px;gap:4px}header .room{font-size:12px;margin-left:4px;padding-left:8px}header .exit{margin-left:18px}header .exit:before{left:-12px}.back{font-size:14px}.search input{height:44px}footer button{padding:0 10px;gap:5px}.tools .row:first-child{margin-bottom:9px}.item .badge{font-size:12px}.prose{word-break:normal}.control .row{gap:4px}.panel .scroll{padding-inline:14px}.panel .head{padding-inline:14px}.panel .done{padding-inline:14px}}\n@container(max-width:358px){.pick label{gap:7px;flex-wrap:wrap}.pick small{margin-left:2px}.pick select{width:99px;padding-inline:4px}.legend{padding-right:19px}.pick{gap:3px}.control button{min-width:44px}.home{padding-inline:12px}.tile{padding:13px}.tile .art{width:68px}.control{font-size:13px}.control output{min-width:41px}.setup h1{font-size:21px}.setup{padding-inline:13px}.go{padding-inline:13px}footer{padding-inline:8px}footer button{padding-inline:6px}.room{display:none}.back{font-size:13px;padding-inline:2px}.back svg{width:16px}.header button{padding:0 5px}.settings svg{width:18px}.exit svg{display:none}.control .row{gap:3px}}\n@media(max-height:580px){.welcomeArt{padding:18px 22px}.welcomeArt h1{font-size:23px}.welcomeArt .scenery{height:36%}.go{padding-block:8px}.lab{height:43px}.lab button{min-height:31px}}\n@media(prefers-reduced-motion:reduce){*{transition:none!important}}\n@container(max-width:800px){.selecthead .sub{display:none}.selecthead .smallOnly.sub{display:block}.legend{margin-top:5px}.setup h1{font-size:22px}}\n@container(max-width:358px){.setup h1{font-size:20px}.setup{padding-top:14px}.selecthead .smallOnly.sub{font-size:13px}.pick{padding-block:3px}.tile strong{font-size:16px}}\n@container(min-width:801px){footer{justify-content:flex-end}.setup{justify-content:safe center}}\n@media(max-height:475px){.welcomeArt .scenery{display:none}.welcomeArt p{font-size:13px}.welcomeArt h1{margin:5px 0}.live .panel{max-height:94%}}\n#app{height:100%;max-height:none;width:100%;border-radius:0;box-shadow:none}\n[hidden]{display:none!important}.actions{flex-wrap:wrap;margin-block:12px}.fine{gap:6px}.fine button,.fine label{font-size:13px;min-height:44px;display:flex;align-items:center;gap:5px;padding-inline:6px}\n.pick b,.tile strong,.line{overflow-wrap:anywhere}.pick label{flex-wrap:wrap}.choice{border-bottom:1px solid var(--line)}\ninput[type=checkbox]{width:21px;height:21px;accent-color:var(--v)}\nselect{color:var(--ink)}.setup{flex:1}.setup>*{flex:none}.pick small{white-space:nowrap}.foot{padding:16px 0;font-size:14px;color:var(--mut)}\n.line,summary,.add{padding:12px 0;border-bottom:1px solid var(--line);min-height:50px;cursor:pointer}.line,.add{display:flex;align-items:center;gap:8px}\n.add input{flex:1;background:var(--soft);border:1px solid var(--line);padding:12px;border-radius:12px}\npre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;tab-size:4;user-select:text}\n.prose pre+pre{margin-top:var(--gap)}section>.actions{justify-content:center;margin:0;padding:0 8px;gap:4px}section>.actions button{font-size:13px;padding:0 8px}.aligned{font-family:monospace;letter-spacing:normal}.raw pre{font-family:monospace;white-space:pre;overflow:auto}\n.emblem{display:grid;place-items:center;width:73px;height:73px;border-radius:24px;background:#ffffff8c;color:#625ab1;flex:none}.emblem svg{width:38px;height:38px}\n@container(max-width:560px){.emblem{width:50px;height:50px}.emblem svg{width:27px;height:27px}.room{display:none}.heading{flex-wrap:wrap}.pick select{padding:0 5px}.tile strong{font-size:16px}.fine small{font-size:12px}.actions{gap:4px}.line{flex-wrap:wrap}.home{padding:16px}header{gap:2px}.fine{flex-wrap:wrap}.pick{gap:5px}}\n";
       sheet.textContent+=`
         .setup .guide,.home .guide{font-size:14px;line-height:1.65;margin:8px 0 14px;word-break:keep-all;overflow-wrap:anywhere}
         .setup .group,.setup summary{font-size:15px;font-weight:700;padding:14px 0 6px;margin:0}
         .setup summary,.reader summary{cursor:pointer}
         .setup details{padding-bottom:8px}
+        .setup .range,.home .kind{background:var(--soft);padding:13px 15px;border:1px solid var(--line);border-radius:12px;font-size:14px;line-height:1.65;overflow-wrap:anywhere;margin:9px 0}
+        .range label,.kind label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:700}
+        .range select,.kind select{flex:1;max-width:100%;background:var(--bg);border:1px solid var(--line);min-height:42px;padding:6px;border-radius:9px}
+        .range p,.kind p{margin:5px 0}
+        @container(max-width:420px){.range select,.kind select{flex-basis:100%;width:100%}}
         .setup .fine{flex-wrap:wrap;gap:4px 8px}
         .setup .fine label{white-space:nowrap}
         .setup .fine button{padding:5px 6px}
@@ -15584,9 +15825,29 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         .skin-chat .seal,.skin-sns .seal{border-radius:50%;background:var(--pale)}
         .skin-chat .item,.skin-board .item{border-bottom:1px solid var(--edge)}
         .skin-chat .title{border-radius:18px;padding:14px;background:var(--pale)}
-        .skin-chat .mb-flow .speech{display:block;width:fit-content;max-width:96%;margin-block:.5em;padding:.38em .8em;border-radius:3px 16px 16px;background:var(--pale);border:1px solid var(--edge)}
-        .skin-chat .speech.speaker-1{background:color-mix(in srgb,var(--foil) 17%,var(--paper))}
-        .skin-chat .speech.speaker-2{background:var(--paper)}
+        .mb-flow .mb-turn{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap;word-break:normal;margin-block:.5em}
+        .mb-flow .mb-turn .mb-text+.mb-text{margin-top:min(.18em,var(--gap))}
+        .mb-turn>span{display:block;min-width:0}
+        .mb-turn .mb-speaker{color:var(--mb-accent);font-weight:750}
+        .mb-turn .mb-line{white-space:break-spaces;overflow-wrap:anywhere}
+        .mb-turn .mb-line:has(.mb-speaker:only-child){margin-bottom:.12em}
+        .mb-turn .mb-role-attachment{border-left:3px solid var(--mb-line);padding-left:.65em;font-size:.94em}
+        .mb-flow :is(.mb-role-event,.mb-role-metric){display:block;font-size:.9em;color:var(--mb-accent);margin-block:.45em}
+        .mb-flow .mb-role-event{text-align:center}
+        .mb-flow :is(.mb-role-device,.mb-role-subject){font-weight:700;color:var(--mb-accent);border-bottom:1px solid var(--mb-line);padding-block:.3em}
+        .mb-flow .mb-role-hashtag{color:var(--mb-accent)}
+        .folio .mb-flow .mb-turn{--bubble:var(--v);background:color-mix(in srgb,var(--bubble) 9%,var(--paper));border:1px solid color-mix(in srgb,var(--bubble) 23%,var(--paper));border-inline-start:3px solid var(--bubble);border-radius:4px 16px 16px;padding:.55em .85em;width:fit-content;max-width:96%}
+        .folio .mb-turn.mb-self{margin-inline-start:auto;border-radius:16px 4px 16px 16px}
+        .folio .mb-turn .mb-speaker{display:block;color:color-mix(in srgb,var(--bubble) 65%,currentColor);font-size:.91em}
+        .folio .mb-flow .mb-speaker-1{--bubble:#8272c4}
+        .folio .mb-flow .mb-speaker-2{--bubble:#c07948}
+        .folio .mb-flow .mb-speaker-3{--bubble:#558bcc}
+        .folio .mb-flow .mb-speaker-4{--bubble:#c36191}
+        .folio .mb-flow .mb-speaker-5{--bubble:#6d984f}
+        .folio .mb-turn+.mb-blank{min-height:.15em}
+        .folio .mb-role-poster{margin-top:1em}
+        .folio .mb-role-device{background:var(--pale);padding:.4em .55em;border-radius:7px}
+        @container (max-width:420px){.folio .mb-flow .mb-turn{max-width:100%;padding:.4em .58em}}
         .receipt{font-size:.88em;color:var(--v)}
         .skin-board main{gap:1px;padding:0;border-top:4px solid var(--tone)}
         .skin-board main>:is(aside,section),.skin-board .item{border-radius:0;border-width:0 0 1px}
@@ -15690,7 +15951,6 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           if(!active(m)||!d?.nodes)return;
           const roles={
             letter:{인사말:'salute',서명:'signature',추신:'afterword'},
-            chat:{메시지:'speech','읽음 표시':'receipt','시스템 안내':'receipt'},
             board:{게시물:'poster',댓글:'comment','답글 후보':'reply'},
             sns:{피드:'poster',게시물:'poster',댓글:'comment','답글 후보':'reply'}
           }[key(m)];
@@ -16127,7 +16387,47 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           appearance.control(m)+(m.page==='list'&&m.q?(layer.clientWidth>800?B('fold',m.fold?'목록 펼치기':'목록 접기'):'')+B('font','가가','','accent'):'')+I('prefs','전체 설정','gear')+I('close','닫기','x','exit')+'</header>'
       }
       function intro(content){
-        return '<main><div class=arrival><div class=tag>'+icon('book')+'모아봄</div><h1>다시 읽고 싶은 기록을<br>모아 보세요</h1><p>이 채팅방에서 사용한 단축어를 고르면 답변을 모음집별로 정리해 드려요.<br>기록은 이 브라우저에 저장돼요.</p>'+sea+'</div><section>'+content+'</section></main>'
+        return '<main><div class=welcomeArt><div class=tag>'+icon('book')+'모아봄</div><h1>다시 읽고 싶은 기록을<br>모아 보세요</h1><p>이 채팅방에서 사용한 단축어를 고르면 답변을 모음집별로 정리해 드려요.<br>기록은 이 브라우저에 저장돼요.</p>'+sea+'</div><section>'+content+'</section></main>'
+      }
+      function previewMove(y){
+        const changed=y.on&&y.changed&&y.picked&&y.target!==y.before;
+        if(!changed)return [];
+        return y.saved.flatMap(r=>{
+          const next=Folio.movement(r,y.pref?.target,y.target);
+          return next?[{q:r.q,from:r.links,to:next.links,manual:!!r.manualType}]:[]
+        })
+      }
+      function rangeChoice(y,i){
+        if(!session.book||!y.changed||!y.picked||!y.on||y.target===y.before)return '';
+        const candidates=previewMove(y),n=candidates.length;
+        const summary=new Map(),caption=links=>links.map(name).join(' · ');
+        for(const x of candidates){
+          const label=caption(x.from)+' → '+caption(x.to);
+          summary.set(label,(summary.get(label)||0)+1)
+        }
+        return '<div class=range><p>'+(y.local?'앞으로 이 방에서만':'앞으로 같은 계정의 동일 단축어에 공통으로')+' <b>'+esc(name(y.target))+'</b>에 모아요.</p>'+
+          (n?'<label>적용 범위 <select data-past="'+i+'"><option value=new>앞으로 수집할 기록만</option>'+
+            '<option value=both '+(y.past?'selected':'')+'>이 방의 기존 '+n+'건도 함께</option></select></label>'+
+            '<p>'+[...summary].map(([k,v])=>esc(k)+' ('+v+'건)').join('<br>')+'</p>'+
+            (Folio.medium(y.target)?'기존 기록에도 적용하면 분석 유형을 함께 바꿔요. 한 건씩 지정한 유형은 유지해요.':'기존 기록은 연결만 바뀌며 일기로 변환하지 않아요.')+
+            ' 다른 방의 기존 기록은 그대로예요.':
+            '이 방에서 함께 바꿀 수 있는 기존 기록이 없어요.')+
+          (y.storedCount>n?'<p>일기, 직접 해제한 연결, 구분이 어렵거나 변경할 필요가 없는 기록은 일괄 변경에서 제외해요. 개별 기록에서 확인하세요.</p>':'')+'</div>'
+      }
+      function patchOf(y){
+        const p={key:y.key,on:y.on,target:y.target,local:y.local,asType:y.picked&&y.target!==y.before?(!!y.pref||y.target!=='general'):y.pref?.asType};
+        if(y.past){p.before=y.pref?.target;p.move=previewMove(y).map(x=>x.q)}
+        return p
+      }
+      function correction(r){
+        if(r.diary)return '';
+        const picked=r.manualType||(r.ruleType?'rule':'auto');
+        const current=Folio.presentation.selectType({...r,manualType:'auto'},data().index.find(x=>x.q===(r.ref||r.q)));
+        return '<div class=kind><label>본문 유형 <select id=recordKind>'+
+          (r.ruleType?'<option value=rule>단축어 설정 · '+esc(name(r.ruleType))+'</option>':'')+
+          '<option value=auto '+(picked==='auto'?'selected':'')+'>자동 판별 · '+esc(name(current))+'</option>'+
+          Folio.types.filter(t=>t.id!=='diary').map(t=>'<option value="'+t.id+'" '+(t.id===picked?'selected':'')+'>'+esc(t.label)+'</option>').join('')+
+          '</select></label><p>대화가 글처럼 보이면 메신저를 선택하세요. 이 기록을 어디서 열어도 같은 방식으로 분석해요. 모음집 연결은 아래에서 따로 정할 수 있어요.</p></div>'
       }
       function setup(m){
         const choices=m.choices||[],f=data(),sections=[[],[],[],[]];
@@ -16137,6 +16437,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const options=(y)=>defs().map(t=>'<option value="'+esc(t.id)+'" '+(t.id===y.target?'selected':'')+'>'+esc(t.label)+'</option>').join('');
         return intro('<div class="setup scroll"><div class=selecthead><h2>어떤 기록을 모을까요?</h2><p class=guide>선택한 단축어에 AI가 답한 내용을 모아요. 체크를 풀어도 이미 모은 기록은 남아요.<br>'+(shared?'같은 계정으로 다른 방에서 같은 단축어를 쓰면 이 설정이 적용돼요. 여기서만 다르게 설정하려면 ‘이 방만’을 선택하세요.'+(mixed?' ‘이 방 전용’은 다른 방에 적용되지 않아요.':''):'이 설정은 지금 보고 있는 채팅방에만 적용돼요.')+(choices.some(y=>y.diary)?'<br>기존 일기의 표시 여부는 일기장 설정에서 바꿀 수 있어요.':'')+'</p></div>'+
           (session.book&&!f.full?'<p class=notice>이전 사용 내역은 일부만 확인했어요. '+B('full','전체 갱신','refresh')+'</p>':'')+
+          (session.batch?.length?'<div class=notice>이 방에서 최근 일괄 변경한 '+session.batch.length+'건의 연결과 본문 유형을 되돌릴 수 있어요. 앞으로의 수집 설정은 유지돼요.'+B('undoBatch','기존 기록 되돌리기')+'</div>':'')+
           '<div class="legend row"><span>단축어 · 요청 수</span><span>담을 모음집</span></div>'+
           sections.map((ids,j)=>{
             if(!ids.length)return '';
@@ -16148,7 +16449,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
               '<select aria-label="담을 모음집" data-type="'+i+'" '+disabled+'>'+options(y)+'</select></div><div class="row fine"><small class=grow>'+
               (y.key.startsWith('mention:')?'문장 내 언급 · 참고':y.pref?'내 설정':y.diary?'기존 일기':y.collected?'수집한 기록 있음':j===3?'진행 · 지시':y.review?'확인 필요':'추천')+(y.label?' · '+esc(y.label):'')+'</small>'+
               (can?'<label><input type=checkbox data-local="'+i+'" '+(y.local?'checked':'')+'> 이 방만</label>':'<small>이 방 전용</small>')+
-              B('preview:'+i,'응답 미리보기','','accent')+'</div></div>'
+              B('preview:'+i,'응답 미리보기','','accent')+'</div><div class=past>'+rangeChoice(y,i)+'</div></div>'
             }).join('')+(j===3?'</details>':'')
           }).join('')+(!choices.length?'<p class=empty>확인된 단축어가 없어요. 설정에서 일기 단축어를 직접 입력할 수 있어요.</p>':'')+
           '</div>'+
@@ -16157,9 +16458,13 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       function setupStart(z){
         if(!session.book&&!z){go('scan');firstOpen();return}
         const f=data();const choices=Folio.groups({...f,index:z?.index||f.index},session.common||Folio.shared(),session.book);
+        const byKey=Folio.eligible(f);
         const collected=new Set([...f.records,...(f.refs||[])].map(r=>r.q));
         for(const y of choices){
-          y.collected=y.rows.some(x=>collected.has(x.q));
+          y.saved=byKey.get(y.key)||[];
+          y.before=y.target;
+          y.storedCount=y.rows.filter(x=>collected.has(x.q)).length;
+          y.collected=!!y.storedCount;
           if(!Folio.shareable(y.key,session.folioOwner))y.local=true;
           if(!defs().some(t=>t.id===y.target)){y.target='general';y.on=false;y.review=true}
           if(!y.pref&&y.diary)y.local=true;
@@ -16209,7 +16514,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         if(!r)return manage();
         const fresh=session.folioScan?.live.get(r.q);
         return '<div class="scroll grow"><div class=home><h2>다른 모음집에도 담기</h2><p class=guide>'+(r.diary?'이 일기는 일기장에 그대로 남아요. 함께 보고 싶은 모음집을 선택하세요.':'체크한 모음집에서 이 기록을 함께 볼 수 있어요. 연결을 모두 풀어도 ‘모든 목록에서 제외’를 선택하지 않으면 전체 기록에 남아요.')+'<br>이 한 건에만 적용돼요. 체크를 풀어도 원문은 지워지지 않고 앞으로 수집할 단축어 설정도 그대로예요.</p>'+
-          (r.diary?'<p>일기장 · '+esc(r.diary.title)+'</p>':'')+
+          correction(r)+(r.diary?'<p>일기장 · '+esc(r.diary.title)+'</p>':'')+
           (r.diary&&!r.ref?'':'<label class=add>'+(r.diary?'일반 목록 제목':'제목')+' <input id=custom maxlength=120 value="'+esc((r.ref?data().refs.find(o=>o.q===r.ref)?.title:r.title)||'')+'" placeholder="'+esc(title(r))+'"></label>')+
           (r.warning&&!r.ref&&fresh?.status==='linked'?'<details><summary>변경된 원문 확인</summary>'+fresh.parts.map(p=>'<pre>'+esc(p.text)+'</pre>').join('')+B('replace','확인한 원문으로 교체')+'</details>':'')+
           defs().filter(t=>!r.diary||t.id!=='diary').map(t=>'<label class="line row"><input type=checkbox data-link="'+t.id+'" '+(r.links.includes(t.id)?'checked':'')+'>'+esc(t.label)+'</label>').join('')+
@@ -16593,11 +16898,32 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         if(k==='refresh'||k==='full'){offscreen();return refresh(k==='full')}
         if(k==='setup'||k==='manage')return configure(k);
         if(k==='preview')return go('preview',{preview:+v});
+        if(k==='undoBatch'&&s.batch?.length){
+          try{await Folio.update(s,f=>Folio.undoStored(f,s.batch))}
+          catch{m.error='기록이 달라져 되돌리지 않았어요. 기록별 연결을 확인하세요.';show();return}
+          s.batch=null;s.folioNotice='기존 기록의 모음집 연결과 본문 유형을 되돌렸어요.';
+          if(session===s)go('home');return
+        }
         if(k==='apply'){
-          const patch=m.choices.filter(y=>y.changed||(!y.pref&&y.on&&!y.diary)).map(y=>({key:y.key,on:y.on,target:y.target,local:y.local}));
+          const patch=m.choices.filter(y=>y.changed||(!y.pref&&y.on&&!y.diary)).map(patchOf);
           if(!s.book&&!m.choices.some(y=>y.on&&!y.key.startsWith('mention:')))return go('setup',{error:'수집할 단축어를 하나 이상 선택하세요.'});
           const need=patch.some(p=>p.on&&m.choices.find(y=>y.key===p.key).rows.some(x=>!s.folioScan?.live.has(x.q)&&
             !data().records.some(r=>r.q===x.q)&&!s.book?.entries.some(e=>e.request.id===x.q)));
+          // Stored records and future rules can be changed offline. Do not
+          // refresh the chat to retype an already collected response.
+          const storedKeys=new Set(data().records.map(r=>r.q));
+          if(s.book&&patch.length&&patch.every(p=>{
+            const y=m.choices.find(v=>v.key===p.key);
+            return y.pref&&!y.diary&&y.rows.every(x=>storedKeys.has(x.q))
+          })){
+            let moves;
+            await Folio.update(s,(f,g)=>{
+              Folio.configureRules(f,g,patch);moves=Folio.moveStored(f,patch)
+            });
+            if(moves.length)s.batch=moves;
+            s.folioNotice=moves.length?'이 방의 기존 '+moves.length+'건과 앞으로의 수집 설정을 변경했어요. 단축어에서 기존 기록을 되돌릴 수 있어요.':'앞으로의 수집 설정을 변경했어요. 기존 기록은 그대로예요.';
+            if(session===s)go('home');return
+          }
           if(s.book&&need&&!window.confirm('저장하지 않은 과거 원문을 찾기 위해 전체 갱신할까요?'))return;
           s.nextRules=patch;m.after=m.setupFrom?.page==='list'?'list':'auto';go('wait');
           if(!s.book)return btnStart();
@@ -16665,6 +16991,14 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
             }else{
               row=ref||f.records.find(x=>x.q===m.edit);row.hidden=find('#hide').checked;row.title=find('#custom').value.trim()
             }
+            const saved=ref||row;
+            if(!r.diary){
+              const choice=find('#recordKind').value;
+              if(choice==='rule')delete saved.manualType;
+              else if(Folio.medium(choice)||choice==='auto'&&(saved.ruleType||saved.manualType))saved.manualType=choice;
+              if(saved.basis&&!links.includes(saved.basis))saved.basis='';
+              if(saved.movedFrom)saved.movedFrom=saved.movedFrom.filter(k=>!links.includes(k))
+            }
             row.removed=[...new Set([...row.removed,...row.links])].filter(k=>!links.includes(k));row.links=links;
           });
           if(session===s)back();return
@@ -16714,13 +17048,16 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const b=e.target,d=b.dataset;
         if(appearance.change(ctx(),b))return;
         if(!ctx().choices)return;
+        if(d.past!=null){ctx().choices[d.past].past=b.value==='both';return}
         const y=ctx().choices[d.on??d.local??d.type];
         if(!y)return;
         if(d.on!=null)y.on=b.checked;
         if(d.local!=null)y.local=b.checked;
-        if(d.type!=null){y.target=b.value;y.on=true;b.closest('.choice').querySelector('[data-on]').checked=true}
+        if(d.type!=null){y.picked=true;y.past=false;y.target=b.value;y.on=true;b.closest('.choice').querySelector('[data-on]').checked=true}
         b.closest('.choice').querySelector('.pick').classList.toggle('off',!y.on);
-        y.changed=true
+        y.changed=true;
+        if(!y.on)y.past=false;
+        b.closest('.choice').querySelector('.past').innerHTML=rangeChoice(y,d.on??d.local??d.type)
       };
       const btnStart=()=>root.querySelector('#start').click();
       return {appearance,show,hide,leave,configure,resize,progress,finished,refresh,back,go,setupStart,offscreen,open}
