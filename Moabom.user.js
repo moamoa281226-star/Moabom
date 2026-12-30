@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.8.8
+// @version      0.8.9
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -262,7 +262,7 @@ return Object.freeze({connect,inspect,compare,batch,fromRun,chain15,join15});
       for (const key of [el.dataset.messageId,el.dataset.messageGroupId]) if (key) screen.add(key);
     }
     return {id, screen, ac:new AbortController(), rows:[], seen:new Map(), busy:true,
-      d:{version:'0.8.8', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
+      d:{version:'0.8.9', status:'수집 중', complete:false, pages:0, received:0, uniqueRows:0,
         user:0, ai:0, other:0, duplicates:0, conflicts:0, noId:0, empty:0, complex:0, pending:0,
         timeUnknown:0, ties:0, reversedTime:0, screenKeys:screen.size, matched:0, older:null,
         lastSize:0, hasNext:'없음', cursorPresent:false}};
@@ -7868,7 +7868,7 @@ const DiaryTypeset=(()=>{
   function basicDiagnostic(s,current){
     const b=s.book,stored=savedSummary(s),d=current?.d;
     // Keep the original top-level query fields for existing consumers.
-    return {...(d||{version:'0.8.8',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
+    return {...(d||{version:'0.8.9',saved:true,livePath:b?.livePath,continuation:b?.continuation,diary:b?.diary}),
       formatVersion:2,generatedAt:new Date().toISOString(),topLevelScope:d?'query':'saved',writing:!!s.writing,
       query:querySummary(current),stored,bodyAnalysis:bodyReport(s),storageError:s.error||null};
   }
@@ -8258,6 +8258,49 @@ function parse(field,known){
         store.put(item.value,key);
       };
     }
+    // Selection evidence never changes a stored hint, target or collection rule.
+    // The session owns one current vote per request. Do not retain reply text.
+    const selectionVotes=new WeakMap(),voteVersion='089.B1';
+    function controlName(name){
+      const n=norm(name).replace(/[\s_-]/g,'');
+      return /^(?:스킵|skip|생략|시간경과|장면전환|다음턴|(?:하루|한달|며칠|일주일)(?:뒤|경과|진행|넘기기)|(?:(?:독립|세계|서사|자동|계속|임의|자율|이벤트|스토리|상황|배경|장면|다음|NPC|RP){0,2}진행)|이어서|이어쓰기|계속|(?:키스|액션|전투|포옹|고백|추격|이별|로맨스)(?:신|씬|장면|연출)|(?:AI|OOC)?(?:오류|설정|오타|상태)(?:수정|확인|교정|점검)|[13]인칭(?:시점)?|(?:RP|묘사|서술|문체)(?:지침|규칙|명령)|(?:이어(?:쓰기|생성)|(?:자동)?(?:응답|답변|추가생성))(?:방지|금지|중지|차단))$/i.test(n)
+    }
+    function onlyProgress(x,hint){
+      if(!hint.review||x.status!=='linked'||x.alternate||x.hits.length!==1||
+         !['marker','shortcut','direct'].includes(x.hits[0].kind)||!x.field?.gaps||x.field.gaps[0]?.trim())return false;
+      const extra=x.field.gaps.slice(1).join(' ').trim();
+      if(extra&&!/^(?:다음(?:으로|날|턴)?|계속|(?:하루|이틀|며칠|한 달|\d+시간) *(?:뒤|후|경과)?)$/.test(extra))return false;
+      const text=x.parts.map(p=>p.text).join('\n');
+      if(!text.trim()||text.length>65536)return false;
+      const rows=text.split(/\r\n?|\n/).map(s=>s.trim()).filter(Boolean);
+      // Keep standalone panels, headings, embedded records and unusual formats
+      // visible. Only short scene metadata may accompany a narrative.
+      const field=/^(?:[-*•│∥]\s*)?(?:시간|날짜|위치|장소|턴|기분|날씨|복장|의상|상태|기온|유저정보|소지품|호감도)(?:\s*[:：]|$)|^\[(?:시간|장소|의상|위치|날씨|상태)\]$/;
+      let story=false;
+      for(const s of rows){
+        if(s.length>4096||/^(?:[#>|┌╔]|\x60{3}|~{3}|[-•]\s*\[|\d+[.)])|@[\w.]|(?:상태창|회의록|보고서|일기장|기록지|일정표|분석표|평판)\s*[*#]*$/.test(s))return false;
+        if(field.test(s))continue;
+        const line=s.replace(/^\[(?:새벽|아침|오전|정오|오후|저녁|밤|자정)\]\s+/,'');
+        if(/[:：]|^[-•\[]/.test(line)||!/^(?:\*?[“「"‘]|.{2,}(?:다|요|죠|네|군|까|어|자|지|해)[.!?…]+[”」"’*]*$)/u.test(line))return false;
+        story=true
+      }
+      return story
+    }
+    function votesFor(s,owner){
+      let cache=selectionVotes.get(s);
+      if(cache?.owner!==owner||cache?.room!==s.id||cache?.version!==voteVersion){
+        cache={owner,room:s.id,version:voteVersion,byRequest:new Map()};
+        selectionVotes.set(s,cache)
+      }
+      return cache.byRequest
+    }
+    function progressVote(x,cache){
+      const h=x.hits?.[0];
+      if(!h||x.hits.length!==1||!controlName(h.name))return false;
+      const key=idFor(h),last=cache?.get(x.q);
+      if(last&&x.sign&&last.sign===x.sign&&last.key===key)return last.other;
+      return !!x.parts&&!!x.hint&&onlyProgress(x,x.hint)
+    }
     const known=indexNames([]);
     async function scan(s,source){
       if(source.scanPromise)return source.scanPromise;
@@ -8295,6 +8338,7 @@ function parse(field,known){
         if(r.d.partial)r.d.cursorPresent=true;
         analyze(r,[],new Set(found.keys()));
         const live=new Map(),index=new Map(source.d.partial?old:[]);
+        const votes=votesFor(s,owner);
         let tick=Date.now();
         for(const u of r.results){
           if(r.d.partial&&u.m.number<source.cut)continue;
@@ -8309,10 +8353,16 @@ function parse(field,known){
           const item={...x,field,parts,request:u.m.text};
           const last=old.get(q);
           x.hint=last?.version===x.version&&last.sign===sign?last.hint:classify(item);
+          if(hits.length===1&&controlName(hits[0].name)){
+            const key=idFor(hits[0]),lastVote=votes.get(q);
+            if(lastVote?.sign!==sign||lastVote.key!==key)
+              votes.set(q,{key,sign,other:onlyProgress(item,x.hint)})
+          }else votes.delete(q);
           live.set(q,item);index.set(q,x);
           if(Date.now()-tick>15){await new Promise(resolve=>setTimeout(resolve,0));tick=Date.now()}
         }
         for(const [q,x] of index)if(!live.has(q)&&by.has(q)&&by.get(q).number>=source.cut)index.delete(q);
+        for(const q of votes.keys())if(!index.has(q))votes.delete(q);
         return {owner,live,index:[...index.values()],full:!source.d.partial||f.full}
       })();
       return source.scanPromise
@@ -9180,7 +9230,94 @@ function parse(field,known){
         return {analyze,version}
       })();
 
-      const version=RecordBody.version+'/2';
+      // 089.3 partial only. Offsets refer to the joined input, before projection.
+      const Body089=(()=>{
+        function evidence(text){
+          const lines=text.split(/\r\n?|\n/).map(s=>s.trim().replace(/[*#>]/g,'')).filter(Boolean)
+          const count=re=>lines.filter(s=>re.test(s)).length
+          const labels=new Set(lines.map(s=>s.match(/^[-•·\s]*([\p{L} ]{1,16})\s*[:：]\s*\S/u)?.[1].trim()).filter(Boolean))
+          const has=re=>[...labels].some(k=>re.test(k))
+          const hints=[]
+          if(/📱|휴대폰|스마트폰|잠금\s*화면|통화\s*내역|배터리|스마트\s*기기/i.test(text)&&count(/통화|알림|내역|메시지|검색|메모|갤러리|기록|연락처|최근|브라우저|사진첩|문자|메일|🔍|🌐/i)>=2)hints.push('phone')
+          if(/(?:PC|노트북|바탕화면|컴퓨터)/i.test(text)&&count(/폴더|파일|[a-z]:\\|📁|\.txt|탐색기/i)>=2)hints.push('pc')
+          if(count(/^(?:\[\d{1,2}:\d\d\]\s*\S{1,18}\s*[:：]|\[[^\]]{1,20}\]\s*[:：])/u)>=2)hints.push('chat')
+          if((has(/작성자|글쓴이|닉네임/)&&/댓글|조회|추천/.test(text))||(/게시판|게시글/.test(text)&&count(/댓글|조회|추천|답글/)>=2))hints.push('board')
+          if(/(?:^|\s)@[\w.]+/.test(text)&&/팔로워|좋아요|해시태그/.test(text))hints.push('sns')
+          if(/^(?:Dear |To[.: ]|수신인|.{1,20}에게\s*$)/mi.test(text)&&/올림|드림|발신인|From[.: ]/i.test(text))hints.push('letter')
+          const event=has(/체위|절정|사정 횟수|삽입 시간|성관계/) && /성관계|잠자리|체위|절정|🔞/.test(text)&&/일시|시간|지속|차전|회차|횟수/.test(text)
+          if(event&&labels.size>=3&&has(/평가|비고|특이|총평|실황|결과/))hints.push('report')
+          else if((lines.slice(0,5).some(s=>/보고서|결과표|일정표|요약문|기록지/.test(s))&&labels.size>=2&&has(/담당|결과|목적|내용|보고|작성|평가|비고|제목|대상/))||count(/^(\d+[.)]|[-□❒])\s*\[?\d{1,2}[/:월]/)>=2||count(/^\|.+\|.+\|$/)>=3)hints.push('doc')
+          return {hints,fields:labels.size}
+        }
+        const panel=/^(?:유저|사용자|캐릭터|인물|플레이어)\s*(?:정보|상태(?:창)?)$|^(?:user\s*info|status|상태창|RP\s*상태)$/i
+        function refine(x,base,partial){
+          if(partial!==true)return base;
+          const t=x.response
+          if(!t||x.incomplete||x.diary||base.decision==='no_record'||t.length>200000||/상태|유저\s*정보|주석|예시|소스|코드\s*분석|인용|명언|격언|표지|머리말|머릿말|제사문|서문|부록|앞부분|프롤로그|전체.{0,8}(보관|저장|출력)|사진첩|이미지\s*모음|status/i.test(x.request||''))return base
+          if(!/(?:\x60{3}|~{3})\s*(?:유저|사용자|캐릭터|인물|플레이어|user|status|상태창|RP)/i.test(t))return base
+          const rows=[]
+          for(let m of t.matchAll(/([^\r\n]*)(\r\n?|\n|$)/g))if(m[1].trim())rows.push({s:m[1].trim(),a:m.index,b:m.index+m[0].length})
+          if(rows.length>6000||rows.some(r=>r.s.length>8000))return base
+          // Treat closed fences as single units. Reject ambiguous fence nesting.
+          const blocks=[];
+          for(let i=0;i<rows.length;i++){
+            const r=rows[i],m=r.s.match(/^(\x60{3,}|~{3,})(.*)$/);
+            if(!m){
+              const s=r.s;
+              const k=/^(?:\[\/\/\]\s*:\s*#\s*\(.*\)|<!--.*-->)$/.test(s)?'ctl':
+                /^(?:-{3,}|[─━═]{3,}|\*{3,})$/.test(s)?'line':
+                /^!+\[\]\(https?:\/\/[^)]+\)$/.test(s)?'image':
+                /^(?:\x60?[❝“"「>]).{2,180}[❞”"」].{0,50}$/.test(s)?'quote':
+                /\d{1,2}:\d\d/.test(s)&&((s.match(/[│|┃｜]/g)||[]).length>=3||/날씨|턴|turn/i.test(s))?'scene':'text';
+              blocks.push({...r,k});
+              continue
+            }
+            let j=i+1;
+            while(j<rows.length&&rows[j].s!==m[1]){
+              if(/^(\x60{3,}|~{3,})/.test(rows[j].s))return base;
+              j++
+            }
+            if(j===rows.length)return base;
+            const inner=t.slice(r.b,rows[j].a),name=m[2].trim();
+            const status=panel.test(name)&&/의상|복장|착장|소지품|호감도|체력|기분/.test(inner)&&
+              /장소|위치|행동|상태|좌표/.test(inner)&&j-i<=15&&!/^(?:부록|첨부|서명|제목|작성일|댓글|추신)/m.test(inner);
+            const k=status?'panel':/^(?:text|md|plaintext|markdown|txt)?$/i.test(name)&&evidence(inner).hints.length?'record':'unknown';
+            blocks.push({a:r.a,b:rows[j].b,k});
+            i=j
+          }
+          const k=blocks.map(b=>b.k),pi=k.indexOf('panel')
+          if(pi<0)return base
+          // 089.3: Confirm only standalone edge controls, never inherit arbitrary cuts.
+          // Blocks inside closed fences never become separate rows in this list.
+          const cuts=base.excluded||[]
+          function edge(b){
+            if(!b||!b.s||!x.isControl?.(b.s))return false
+            if(/^(?: {4}|\t)/.test(t.slice(b.a,b.b)))return false
+            let lo=0,hi=cuts.length
+            while(lo<hi){let mid=(lo+hi)>>>1;if(cuts[mid][1]<=b.a)lo=mid+1;else hi=mid}
+            return lo<cuts.length&&cuts[lo][0]<=b.a&&cuts[lo][1]>=b.b
+          }
+          let first=0,last=k.length-1
+          while(first<pi&&edge(blocks[first]))first++
+          while(last>pi&&edge(blocks[last]))last--
+          // A preceding label may explicitly introduce a literal example.
+          if(last<k.length-1&&/예시|예제|인용|주석|example|sample|코드\s*보기/i.test(blocks[last]?.s||''))last=k.length-1
+          if(!first||k.slice(first,pi).join(' ')!=='quote line scene')return base;
+          const i=pi+(k[pi+1]==='image'?2:1);
+          if(k[i]!=='record')return base;
+          const start=blocks[i].a,end=last<k.length-1?blocks[last].b:t.length;
+          if(start>=end||!t.slice(start,end).trim())return base;
+          const why=['제어·상황·정보창 뒤 독립 구조'],excluded=[[0,start,why[0]]];
+          if(end<t.length){
+            why.push('외곽 끝 제어 재확인');
+            excluded.push([end,t.length,why[1]])
+          }
+          return {...base,decision:'extract',review:true,ranges:[[start,end]],excluded,why}
+        }
+        return {refine,version:'089.3'}
+      })();
+
+      const version=RecordBody.version+'/3/'+Body089.version;
       const supported=new Set(types.map(t=>t.id).filter(t=>t!=='diary'));
       function selectType(r,x){
         // A collection rule is a destination, not a correction of the answer's type.
@@ -9238,7 +9375,13 @@ function parse(field,known){
           });
           if(text.length>200000||text.split(/\r\n?|\n/).some(l=>l.length>8000))return raw('긴 응답 보호');
           if(!supported.has(type))type='general';
-          const v=RecordBody.analyze({response:text,type,request:row.request||'',incomplete:row.incomplete});
+          const input={response:text,type,request:row.request||'',incomplete:row.incomplete};
+          const base=RecordBody.analyze(input);
+          let v=base;
+          try{
+            const proposed=Body089.refine({...input,diary:row.diary,isControl:control},base,true);
+            if(proposed!==base&&validate(text,proposed))v=proposed
+          }catch{v=base}
           if(!validate(text,v))return raw('범위 검증 실패');
           if(!v.excluded.length)return {...raw('원문 유지'),...v,role:v.role||'general'};
           let cursor=0;
@@ -9278,7 +9421,8 @@ function parse(field,known){
           const key=row.ref||row.q,prior=recent.get(key);
           if(prior){
             recent.delete(key);
-            if(prior.version===version&&prior.type===type&&prior.request===row.request&&prior.incomplete===row.incomplete&&
+            if(prior.version===version&&prior.type===type&&prior.diary===!!row.diary&&
+                prior.request===row.request&&prior.incomplete===row.incomplete&&
                 prior.parts.length===row.parts.length&&row.parts.every((p,i)=>prior.parts[i].id===p.id&&prior.parts[i].text===p.text)){
               recent.set(key,prior);return prior.result
             }
@@ -9291,7 +9435,7 @@ function parse(field,known){
               const id=recent.keys().next().value;
               units-=recent.get(id).size;recent.delete(id)
             }
-            recent.set(key,{version,type,request:row.request,incomplete:row.incomplete,
+            recent.set(key,{version,type,diary:!!row.diary,request:row.request,incomplete:row.incomplete,
               parts:row.parts.map(({id,text})=>({id,text})),result,size});
             units+=size
           }
@@ -9350,15 +9494,13 @@ function parse(field,known){
         }
         return labels
       }
-      function section(y){
+      function section(y,session){
         if(y.pref||y.diary||y.collected)return 0;
-        if(!y.review)return 1;
-        const name=norm(y.name).replace(/\s+/g,'');
-        const command=/^(?:스킵|skip|이어(?:쓰기|생성)(?:방지|금지|중지|차단)|(?:자동)?(?:응답|답변|추가생성)(?:방지|금지|중지)|이어서|이어쓰기|계속|계속진행|다음턴|장면전환|시간경과|진행|자동진행|[13]인칭(?:시점)?|(?:RP|서술|묘사|문체)(?:지침|규칙|명령)|(?:AI|OOC)?(?:오류수정|오류교정|오류점검|설정점검|설정확인|상태점검|점검))$/i.test(name);
-        if(!command)return 2;
-        const concrete=y.rows.some(x=>x.hint.structured||
-          x.hint.exist==='있음 추정'&&x.hint.target!=='general'&&!x.hint.review);
-        return concrete?2:3
+        if(controlName(y.name)||y.rows.some(x=>x.hits?.some(h=>idFor(h)===y.key&&controlName(h.name)))){
+          const votes=session&&votesFor(session,session.folioOwner);
+          return y.rows.length&&y.rows.every(x=>progressVote(x,votes))?3:2
+        }
+        return y.review?2:1
       }
       // Derived data only. Reading, raw view and storage never depend on this pass.
       const program=/^(?:js|javascript|ts|typescript|py|python|html|css|xml|svg|java|c\+*|c#|diff|json|sh|bash|sql|yaml|toml|rust|go|php|ruby|jsx|tsx|kotlin|swift|vbnet|ini|cpp|lua|powershell)(?:\s|$)/i;
@@ -9800,10 +9942,43 @@ function parse(field,known){
         const fence=/^(\x60{3,}|~{3,})(.*)$/;
         const source=/^(?:(?:const|var|let|def|import|function|class|return|export|if|for|while|SELECT|FROM|public|private)\b|[{}\[\]]$|<[/!?a-z]|\/\/|#include|[\w.]+\s*(?:\(|=(?!=))|["'][^"']+["']\s*:)|[;{}]$/i;
         const symbols=/[⠁-⣿─-╿]|[\\/_]{2,}|[▁-▟]{2,}/u;
+        // Promote only flat, repeated descriptive fields. A branch glyph by
+        // itself is not evidence, and adjoining levels need their original grid.
+        function descriptionRows(rows){
+          const fields=new Set(['장소','대상','내용','비고','시각','담당','일시','목적','준비물','일정','시간','기한','위치','업무','설명','인원','주의사항']);
+          const selected=new Set();
+          const unsafe=r=>r.split||r.media?.turn||r.tags.some(t=>/그림|다중 열|좌우 배치/.test(t))||
+            /[│┃║⠁-⣿|\\\t]|[─-╿]{2}|\S {3,}\S|[↔→←]|경로|파일명|폴더|📁|📂|(?:^|\s)(?:[.~]\/|\/\w)|\w\/\w+\/|\.\w{1,6}(?:$|\s)/.test(r.s);
+          const field=r=>!unsafe(r)&&r.s.match(/^( {0,8})[├┝┠└┕┗┣] +([가-힣A-Za-z ]{1,13})[:：] +\S/u);
+          const branch=r=>r&&/^[├└┝┠┕┗┣│┃║╠╚]/.test(r.t);
+          for(let i=0;i<rows.length;){
+            const head=field(rows[i]);
+            if(!head){i++;continue}
+            const names=new Set();
+            let j=i;
+            while(j<rows.length&&(j===i||!rows[j].boundary)){
+              const m=field(rows[j]);
+              if(!m||m[1]!==head[1])break;
+              const name=m[2].trim();
+              if(fields.has(name))names.add(name);
+              j++
+            }
+            const prev=!rows[i].boundary&&rows[i-1];
+            const title=prev&&!prev.split&&/^[□☐❒▪■✓✔•-]\s*(?:\[|\d|.{0,40}(?:일정|계획|작업))/.test(prev.t);
+            if(title&&names.size>=2&&rows[j]&&!rows[j].boundary&&!unsafe(rows[j])&&
+                /^[┕└] +[❝“「"].{4,}[❞”」"]$/u.test(rows[j].t))j++;
+            const tree=branch(prev)||prev&&/(?:📁|📂|폴더|파일\s*(?:트리|목록|탐색)|디렉터리|[a-z]:\\|\/$|\b(?:tree|root|directory)\b)/iu.test(prev.t)||
+              rows[j]&&!rows[j].boundary&&branch(rows[j]);
+            if(!tree&&names.size>=(title?2:3))for(let k=i;k<j;k++)selected.add(k);
+            i=j
+          }
+          return selected
+        }
         function classify(r){
           const {s,t,tags}=r;
           if(r.split||!t)return t?'literal':'blank';
           if(/^(?:[-*•]\s*)?\[\d{1,2}:\d{2}\]\s+\S/.test(t)&&!/[│┃║⠁-⣿]|\S(?: {3,}|\t)\S/.test(t))return 'text';
+          if(r.description)return 'list';
           if(/^(?:[-•ㄴ↳└]\s*)?\[[^\]]{1,30}\]\s*[:：]\s*\S/u.test(t)&&
              !/[│┃║⠁-⣿]|\S {3,}\S/.test(t))return 'text';
           if(/^(?:[-=─━═]){5,}$/.test(t)&&new Set(t).size===1&&!r.protected)return 'rule';
@@ -9831,6 +10006,8 @@ function parse(field,known){
           if(pos!==text.length)throw Error('본문 길이');
           for(const rel of d.relations)if(rel.kind==='복합 배치'||rel.kind==='그림'||rel.kind==='좌우 배치')
             for(const x of [...rel.left,...rel.right])if(x.protected||rel.kind!=='복합 배치')rows[x.line].protected=true;
+          const descriptions=descriptionRows(rows);
+          for(const i of descriptions)rows[i].description=true;
           const code=new Map(d.nodes.filter(n=>n.kind==='코드 구역').map(n=>[n.line,n]));
           const pipe=t=>/^\|[^|]*\|.*\|$/.test(t);
           function group(kind,i,end,reason,extra={}){
@@ -9924,7 +10101,7 @@ function parse(field,known){
                  !/[─-╿]/.test(t.replace(/(.)─(.)/u,'$1$2'))&&
                  !a.tags.some(k=>/그림|다중 열|좌우 배치/.test(k)))
                 kind=classify({...a,t:t.replace('─','–'),protected:false});
-              i=group(kind,i,j,kind==='art'?'정렬·그림 보호':kind==='literal'?'불연속 범위 보호':'행 표지와 내용',{inside})
+              i=group(kind,i,j,kind==='art'?'정렬·그림 보호':kind==='literal'?'불연속 범위 보호':a.description?'반복 설명 항목':'행 표지와 내용',{inside})
             }
           }
           range(0,rows.length,false);
@@ -9983,6 +10160,7 @@ function parse(field,known){
           if(!layout||layout.error)return literal(layout?.error||'기본 독서');
           try{
             const {groups,rows}=layout;
+            const roomHeading=(roster(layout)?.start??0)-1;
             let turn=null,holder;
             for(const g of groups){
               const k=g.kind,pan=k==='art'||k==='code',grid=k==='table';
@@ -10011,6 +10189,23 @@ function parse(field,known){
                 if(start!==pos)throw Error('행 순서');
                 const line=add(block,'line');line.dataset.at=start;
                 if(pan||k==='literal')put(line,s);
+                else if(i===roomHeading&&k==='text'){
+                  // Keep the actual characters in the offset stream. A search
+                  // that hits a delimiter reveals that delimiter like markdown.
+                  const edge=s.match(/^(\s*([-─=]{3,})[ \t]*)(💬.*\d명?[\])])([ \t]*\2\s*)$/u);
+                  if(edge){
+                    put(line,edge[1],'syntax');inline(line,edge[3]);put(line,edge[4],'syntax')
+                  }else inline(line,s)
+                }
+                else if(k==='list'||k==='check'){
+                  const prefix=s.match(/^[ \t]*(?:(?:[-*+•]\s+)?\[[ xX✓✔]\]|[-*+•]|\d{1,5}[.)]|[├┝┠└┕┗┣]|[□■])\s+(?:[^:：\t]{1,16}[:：]\s+)?/u);
+                  if(!prefix)inline(line,s);
+                  else{
+                    line.classList.add('mb-hang');block.classList.add('mb-hanging');
+                    inline(add(line,'lead'),prefix[0]);
+                    inline(add(line,'value'),s.slice(prefix[0].length))
+                  }
+                }
                 else if(r.media?.prefix&&k==='text'){
                   const n=r.media.prefix;
                   const prefix=s.slice(0,n),marker=prefix.match(/^\s*>\s*/)?.[0]||'';
@@ -10051,9 +10246,6 @@ function parse(field,known){
                 }else if(k==='field'){
                   const x=s.search(/[:：]/)+1;
                   put(line,s.slice(0,x),'bold');inline(line,s.slice(x))
-                }else if(k==='check'){
-                  const x=s.search(/\]/)+1;
-                  put(line,s.slice(0,x),'tick');inline(line,s.slice(x))
                 }else inline(line,s);
                 put(line,text.slice(start+s.length,next),'break')
               }
@@ -10062,7 +10254,33 @@ function parse(field,known){
             root.className='mb-flow';root.replaceChildren(frag);return {hidden}
           }catch{return literal('표시 순서 검사 실패')}
         }
-        return {plan,render,matches}
+        // Only a counted group heading, a complete list of distinct status rows
+        // and a matching first speaker can enable folding. Do not infer identities.
+        function roster(layout){
+          if(!layout?.rows)return;
+          const {rows,groups}=layout;
+          let i=0;
+          while(i<groups.length&&(groups[i].kind==='blank'||groups[i].kind==='fence'&&groups[i].skip))i++;
+          const top=groups[i]?.i,heading=rows[top]?.t.match(/^(?:[-─=]{2,}\s*)?💬\s*.+?\s*[\[(](\d{1,3})명?[\])](?:\s*[-─=]{2,})?$/u);
+          if(!heading||groups[i].kind!=='text'||+heading[1]<3)return;
+          const names=new Set(),start=top+1,end=start+Number(heading[1]);
+          for(let j=start;j<end;j++){
+            const g=groups[++i],r=rows[j];
+            if(!r||g?.kind!=='text'||g.i!==j||g.end!==j+1||r.split||r.boundary||r.media)return;
+            const m=r.t.match(/^[🟢🔴🟡⚪⚫]\uFE0F?\s*([\p{L}\p{M}\d_.’' -]{1,30})\s*\((현재 활동 중|활동 중|접속 중|온라인|오프라인|자리 비움|방해 금지|방금 전|\d+\s*(?:초|분|시간|일)\s*전|online|offline|active now|away)\)$/iu);
+            if(!m||!m[1].trim()||names.has(m[1].trim()))return;
+            names.add(m[1].trim())
+          }
+          let j=end;
+          while(j<end+5&&rows[j]&&(!rows[j].t||/^[-─=]{3,}$/.test(rows[j].t)||rows[j].media?.role==='event')){
+            if(rows[j].split||rows[j].boundary)return;
+            j++
+          }
+          const first=rows[j];
+          if(first?.media?.role==='message'&&!first.split&&!first.boundary&&names.has(first.media.turn.name))
+            return {start,end,count:names.size}
+        }
+        return {plan,render,matches,roster}
       })();
       return {preview,labels,section,inspect,selectType,validate,cache,view,info,flow}
     })();
@@ -10301,7 +10519,7 @@ function parse(field,known){
     }
     async function encode(data){
       await validate(data);
-      const body={format,formatVersion:version,appVersion:'0.8.8',minReader:'0.8.0',createdAt:new Date().toISOString(),
+      const body={format,formatVersion:version,appVersion:'0.8.9',minReader:'0.8.0',createdAt:new Date().toISOString(),
         scope:'all',summary:summary(data),data};
       const checksum=await digest(json(body));
       const text=json({...body,checksum});
@@ -14942,7 +15160,7 @@ function extractCast(sources) {
     const data={...basicDiagnostic(s,current),kind:'moabom-diagnostics',room:ref('room',s.id),includeOriginal:raw,
       people:(edits?.directory?.groups||[]).map(g=>({id:g.id,label:nameLabel(g.label,raw),names:g.names.map(n=>nameLabel(n,raw)),deleted:g.deleted})),
       writerRules:(edits?.authorRules||[]).map(r=>({id:r.id,type:r.type,from:nameLabel(r.from,raw),to:nameLabel(r.to,raw),person:r.person,existing:r.ids.length,future:r.until==null})),
-      rules:{build:'0.8.8',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
+      rules:{build:'0.8.9',index:INDEX_FORMAT,structure:'5.1',identity:'0.1.2'},
       scope:{requests:'current room, stored requests; not all chat messages',authors:live?'reader':'diagnostic',
         context:s.authorRun?.d.partial?'recent':s.authorRun?'full':evidence.source,
         authorEvidence:evidence.coverage||null,changedSuggestions:analysis.changes?.size??null,
@@ -15506,7 +15724,7 @@ return Object.freeze({render,apply,fit,visual,rowTop,menus,esc,btn,defaults:Obje
 
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
     const names=['읽기 설정','인물 관리','수집 설정','기록 관리','백업 및 복원','문제 해결','프로그램 정보'];
-    const version='0.8.8',option=(key,text,icon='')=>B(key,text,icon,'option');
+    const version='0.8.9',option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=820;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
     const prefs=()=>{try{return JSON.parse(GM_getValue(gmKey,'{}')).preferences||{}}catch{return {}}};
@@ -15591,6 +15809,17 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         .mb-flow>span,.mb-line{display:block;min-width:0}
         .mb-flow .mb-syntax:not(.mb-reveal),.mb-flow .mb-break{display:none}
         .mb-flow .mb-address:not(.mb-reveal){display:none}
+        .mb-flow .mb-people{display:flex;gap:9px;align-items:center;min-height:44px;margin:3px 0;padding:0 12px;border-radius:12px;background:var(--pale);color:var(--v);line-height:1.4}
+        .mb-people::before{content:attr(aria-label);font-size:14px;font-weight:650}
+        .mb-people::after{content:"";width:7px;height:7px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg);margin:-3px 2px 0}
+        .mb-people[aria-expanded=true]::after{transform:rotate(225deg);margin-top:4px}
+        #mb-members{padding:.3em .75em;border-left:2px solid var(--mb-line);font-size:.94em;line-height:1.6}
+        .mb-flow #mb-members[hidden]{display:none}
+        .mb-flow #mb-members .mb-text{display:block;margin:0}
+        .mb-flow .mb-line.mb-hang{display:flex;gap:.15em;align-items:start;white-space:break-spaces;overflow-wrap:anywhere;word-break:normal}
+        .mb-flow .mb-lead{flex:none;max-width:48%;color:var(--mb-accent);font-weight:650;min-width:0}
+        .mb-flow .mb-value{min-width:0;flex:1}
+        .mb-flow>span.mb-hanging{padding-left:0;text-indent:0;margin-block:.24em}
         .mb-flow .mb-alt{font-size:.9em;color:var(--mb-accent);overflow-wrap:anywhere}
         .mb-flow .mb-alt:empty:before{content:'▧'}
         .mb-flow .mb-reveal{color:var(--mb-accent)}
@@ -15762,6 +15991,27 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       css.textContent+="/* Shared destination controls */\n.has-look .looks{color:var(--v);font-weight:700;gap:5px}\n.looks svg:last-child{width:15px}\n.look-menu{position:absolute;z-index:5;right:12px;top:62px;max-height:calc(100% - 74px);width:min(324px,100% - 24px);padding:8px 16px 16px;border:1px solid var(--line);border-radius:17px;box-shadow:0 10px 42px #24244338;background:var(--bg)}\n.look-menu .row{min-height:46px;justify-content:space-between}\n.look-menu label{font-size:14px;font-weight:600;cursor:pointer}\n.look-menu label:has(input){justify-content:flex-start}\n.look-menu select{background:var(--soft);padding:7px;border:1px solid var(--line);border-radius:8px}\n.look-menu input{width:18px;height:18px;accent-color:var(--v)}\n.look-menu small{display:block;margin-block:6px}\n.look-menu .tint{width:100%;margin-top:6px}\n.looks-choice{display:flex;gap:8px;margin:3px 0 12px}\n.looks-choice button{flex:1;border:1px solid var(--line);padding:9px 2px;flex-direction:column;font-size:14px}\n.looks-choice button[aria-pressed=true]{border-color:var(--v);background:var(--pale);color:var(--v)}\n.looks-choice svg{width:26px;height:26px}\n.look-tip{display:flex;align-items:center;justify-content:center;gap:6px;font-size:0;padding-top:10px}\n.look-tip button{font-size:13px;min-height:38px;flex:1;padding:0 4px;background:var(--bg);border:1px solid var(--line);border-radius:8px}\n.look-tip button:first-child{border-color:var(--v);color:var(--v);background:var(--pale)}\n.look-tip svg{width:16px}\n@container(max-width:800px){\n  .desktop .opening{--cap:54px}\n  .has-look header{height:54px;padding:0 8px;gap:2px}\n  .has-look header .exit{margin-left:4px}\n  .has-look header .exit:before{display:none}\n  .has-look header .exit svg{display:block}\n  .look-menu{top:50px;max-height:calc(100% - 60px)}\n}\n@container(max-width:420px){\n  .has-look header .room,.looks svg:last-child{display:none}\n  .has-look header button{min-width:40px;padding-inline:6px}\n}\n";
       const skins=`
         /* Only chrome is themed. Text metrics, paper, coordinates and scroll owners belong to the reader. */
+        .reader .page{padding-top:0}
+        .reader .title.compact{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;margin:0 0 10px;padding:5px 0;background:none;border-radius:0;border-bottom:1px solid var(--line)}
+        .reader .title.compact h1{min-width:0;flex:1 1 auto;font-size:max(18px,var(--size));line-height:1.35;overflow-wrap:anywhere;word-break:normal;margin:0;letter-spacing:-.025em}
+        .reader .title.compact button,.reader #recordTools button{min-height:44px;min-width:44px;flex-shrink:0;font-size:14px;color:var(--v);padding:0 8px}
+        .reader .title.compact .source{margin-inline-start:auto;gap:5px}
+        .reader .title.compact .source svg{width:16px}
+        .reader .title.compact .recordToggle{padding:0;justify-content:center}
+        .reader .recordToggle[aria-expanded=true],.reader .title.compact button:hover,#recordTools button:hover{background:var(--soft)}
+        .reader #recordTools{position:absolute;z-index:4;background:var(--bg);color:var(--ink);width:min(286px,100% - 12px);max-height:calc(100% - 12px);padding:6px 10px 10px;border:1px solid var(--line);border-radius:15px;box-shadow:0 9px 28px #17133129;overflow:auto;overscroll-behavior:contain}
+        .reader #recordTools .row{padding-left:8px;border-bottom:1px solid var(--line);margin-bottom:5px;font-size:14px;overflow-wrap:anywhere}
+        .reader #recordTools>button{width:100%;justify-content:flex-start;white-space:normal;text-align:left;line-height:1.4}
+        .recordWarning{display:block;color:var(--shade);margin-bottom:10px}
+        .reader :is(.compact,#recordTools) button:focus-visible,.mb-people:focus-visible{outline:2px solid var(--v);outline-offset:-3px}
+        @container(max-width:380px){.reader .title.compact .source svg{display:none}}
+        .page .hero{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;padding:5px 0;margin:0 0 10px;border-bottom:1px solid #9484ba55}
+        .page .hero h1{font-size:max(18px,var(--size));min-height:40px;align-items:center;max-width:100%;margin:0;line-height:1.25}
+        .page .hero h1 span{min-width:0;overflow-wrap:anywhere;word-break:normal}
+        .page .hero h1>.bookmark{min-width:44px;min-height:44px}
+        .page .hero small{display:block;min-width:0;margin-inline-start:auto;font-size:13px;line-height:1.3}
+        .page .hero small .writerLink{min-height:44px;min-width:44px;padding-block:0}
+        .page .hero .kicker,.page .hero>svg{display:none}
         .skin-diary{--tone:#755097;--wash:#e2d5f3;--foil:#f5bc9c}
         .skin-letter{--tone:#a24548;--wash:#f6e7d8;--foil:#6c93af}
         .skin-doc{--tone:#80542c;--wash:#ecdec2;--foil:#d69947}
@@ -16234,7 +16484,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
         if(!view.lines.length)return;
         const top=el.getBoundingClientRect().top+el.clientTop;
-        const lines=view.lines;
+        const lines=el.querySelector('#mb-members[hidden]')?(view.closedLines??=Array.from(view.lines).filter(l=>!l.closest('#mb-members'))):view.lines;
         let low=0,high=lines.length;
         while(low<high){
           const mid=(low+high)>>1;
@@ -16273,6 +16523,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
         const line=el.querySelector('[data-at="'+a.at+'"]');
         if(!line)return;
+        el.revealMember?.(line);
         const rect=a.char&&glyph(line,a.char)||line.getBoundingClientRect();
         el.scrollTop=el.scrollTop+rect.top-el.getBoundingClientRect().top-el.clientTop-a.y;
         el.mbView.settled=el.scrollTop;
@@ -16284,12 +16535,42 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         n=(n+view.count)%view.count;
         const hit=el.querySelector('mark[data-hit="'+n+'"]');
         if(!hit)return;
+        el.revealMember?.(hit);
         el.querySelector('mark[aria-current]')?.removeAttribute('aria-current');
         hit.setAttribute('aria-current','true');view.index=n;
         const number=find('.mb-count');if(number)number.textContent=(n+1)+' / '+view.count;
         el.scrollTop+=hit.getBoundingClientRect().top-el.getBoundingClientRect().top-el.clientHeight*.22;
         const pan=hit.closest('.mb-art,.mb-table,.mb-code');
         if(pan&&pan.scrollWidth>pan.clientWidth)pan.scrollLeft+=hit.getBoundingClientRect().left-pan.getBoundingClientRect().left-20
+      }
+      function attachRoster(m,article,root,layout){
+        const list=P.flow.roster(layout);
+        if(!list)return;
+        const lines=root.querySelectorAll('.mb-line');
+        const members=Array.from(lines).slice(list.start,list.end).map(l=>l.parentElement);
+        if(members.length!==list.count||members.some(b=>b.parentElement!==root||b.children.length!==1))return;
+        const toggle=document.createElement('button'),group=document.createElement('span');
+        toggle.type='button';toggle.className='mb-people';group.id='mb-members';
+        const tag='참여자 '+list.count+'명';
+        toggle.setAttribute('aria-label',tag);toggle.setAttribute('aria-controls',group.id);
+        const divider=lines[list.end]?.parentElement;
+        if(divider?.parentElement===root&&divider.classList.contains('mb-text')&&/^[-─=]{3,}$/.test(divider.textContent.trim()))members.push(divider);
+        members[0].before(toggle,group);group.append(...members);
+        const key=positionKey(m);
+        function expand(open){
+          toggle.setAttribute('aria-expanded',String(open));
+          group.hidden=!open;
+          m.members=open?key:null
+        }
+        expand(m.members===key||!!group.querySelector('mark'));
+        article.revealMember=el=>{if(group.hidden&&group.contains(el))expand(true)};
+        toggle.onclick=()=>{
+          const top=toggle.getBoundingClientRect().top;
+          expand(group.hidden);
+          article.scrollTop+=toggle.getBoundingClientRect().top-top;
+          article.mbView.settled=null;
+          snapshotWidth(article);position(m,article)
+        }
       }
       function paintReading(m,row,article){
         const holder=article.querySelector('.prose'),q=(m.query||'').trim();
@@ -16300,7 +16581,11 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
         const v=m.read(row,row.bodyType),hits=q?P.flow.matches(row,v,q):[];
         const root=document.createElement('pre');
-        if(v){typeset(m,row,root,hits);appearance.paint(m,root,details(m,row,v))}
+        if(v){
+          const {layout,result}=typeset(m,row,root,hits);
+          appearance.paint(m,root,details(m,row,v));
+          if(!result.reason&&m.group==='chat'&&m.look?.mode==='theme')attachRoster(m,article,root,layout)
+        }
         else P.flow.render(root,row.parts.map(p=>p.text).join(''),null,hits);
         holder.replaceChildren(root);
         if(q){
@@ -16431,7 +16716,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }
       function setup(m){
         const choices=m.choices||[],f=data(),sections=[[],[],[],[]];
-        choices.forEach((y,i)=>sections[Folio.presentation.section(y)].push(i));
+        choices.forEach((y,i)=>sections[Folio.presentation.section(y,session)].push(i));
         const shared=choices.some(y=>Folio.shareable(y.key,session.folioOwner));
         const mixed=shared&&choices.some(y=>!Folio.shareable(y.key,session.folioOwner));
         const options=(y)=>defs().map(t=>'<option value="'+esc(t.id)+'" '+(t.id===y.target?'selected':'')+'>'+esc(t.label)+'</option>').join('');
@@ -16447,7 +16732,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
             const can=Folio.shareable(y.key,session.folioOwner),disabled=y.key.startsWith('mention:')?'disabled ':'';
             return '<div class=choice><div class="pick '+(!y.on?'off':'')+'"><label><input type=checkbox data-on="'+i+'" '+disabled+(y.on?'checked':'')+'><b>/'+esc(y.name)+'</b><small>'+y.rows.length+'회</small></label>'+
               '<select aria-label="담을 모음집" data-type="'+i+'" '+disabled+'>'+options(y)+'</select></div><div class="row fine"><small class=grow>'+
-              (y.key.startsWith('mention:')?'문장 내 언급 · 참고':y.pref?'내 설정':y.diary?'기존 일기':y.collected?'수집한 기록 있음':j===3?'진행 · 지시':y.review?'확인 필요':'추천')+(y.label?' · '+esc(y.label):'')+'</small>'+
+              (y.key.startsWith('mention:')?'문장 내 언급 · 참고':y.pref?'내 설정':y.diary?'기존 일기':y.collected?'수집한 기록 있음':j===3?'진행 · 지시':j===2?'확인 필요':'추천')+(y.label?' · '+esc(y.label):'')+'</small>'+
               (can?'<label><input type=checkbox data-local="'+i+'" '+(y.local?'checked':'')+'> 이 방만</label>':'<small>이 방 전용</small>')+
               B('preview:'+i,'응답 미리보기','','accent')+'</div><div class=past>'+rangeChoice(y,i)+'</div></div>'
             }).join('')+(j===3?'</details>':'')
@@ -16650,6 +16935,38 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           '<h3>독서용 본문</h3>'+P.view(row,v).map(p=>'<pre>'+literal(p.text)+'</pre>').join('')+evidence(m,row,v)+
           '<h3>공통 조판</h3><details class=mb-decisions></details><div class=prose><pre class=mb-review></pre></div></div></div>'
       }
+      function recordTools(m,r,index){
+        const original=!r.diary||r.ref;
+        return '<div class="title compact"><h1>'+esc(title(r))+'</h1>'+
+          (original?B('raw',m.raw?'독서용':'원문',m.raw?'book':'list','source'):'')+
+          '<button class=recordToggle data-a=tools aria-label="기록 정보 및 더보기" title="기록 정보 및 더보기" aria-controls=recordTools aria-expanded=false>'+icon('more')+'</button></div>'+
+          (r.warning?'<small class=recordWarning>원문 변경 또는 연결 확인 필요 · 이전 저장본을 표시합니다.</small>':'')+
+          '<div id=recordTools hidden class=scroll role=group aria-label="기록 정보 및 더보기">'+
+          '<div class=row><strong class=grow>기록 정보 · 요청 #'+r.n+'</strong>'+I('tools','더보기 닫기','x')+'</div>'+
+          B('edit:'+index,'다른 모음집에도 담기'+(r.diary?'':' · 유형 교정'),'plus')+
+          (r.diary?B('goDiary','일기장에서 열기','book'):'')+
+          (original?B('copyRaw','원문 복사','list')+(unlocked?B('audit','본문 검수','search'):''):'')+'</div>'
+      }
+      function closeTools(focus=false){
+        const panel=find('#recordTools');
+        if(!panel||panel.hidden)return false;
+        panel.hidden=true;
+        const button=find('.recordToggle');
+        button.setAttribute('aria-expanded','false');
+        if(focus)button.focus({preventScroll:true});
+        return true
+      }
+      function openTools(){
+        if(closeTools(true))return;
+        const panel=find('#recordTools'),button=find('.recordToggle');
+        const reader=find('.reader'),rect=reader.getBoundingClientRect(),anchor=button.getBoundingClientRect();
+        panel.hidden=false;
+        // Float within the reader even when the title wraps or the pane is narrow.
+        panel.style.top=Math.max(5,Math.min(anchor.bottom-rect.top,reader.clientHeight-panel.offsetHeight-6))+'px';
+        panel.style.right=Math.max(6,Math.min(rect.right-anchor.right,reader.clientWidth-panel.offsetWidth-6))+'px';
+        button.setAttribute('aria-expanded','true');
+        panel.querySelector('button').focus({preventScroll:true})
+      }
       function libraryPage(m){
         const all=rows(),place=data().places.find(p=>p.group===m.group);
         const q=(m.query||'').trim().toLowerCase(),available=new Set(defs().map(t=>t.id));
@@ -16666,9 +16983,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           (m.group==='diary'?B('native','일기장 열기'):'')+(session.folioNotice?'<small>'+esc(session.folioNotice)+'</small>':'')+'</div><div class="items scroll">'+items.map((x,i)=>'<button data-a="read:'+i+'" class="item '+(r===x?'current':'')+'"><span class="grow cut"><small>'+(place?.q===x.q?'<span class=badge>읽던 기록</span>':'')+(x.links.some(k=>available.has(k))?'':'미연결 ')+(x.warning?'이전 저장본':'')+'</small><b class=cut>'+esc(title(x))+'</b><small class="cut snippet" data-snippet="'+i+'">…</small></span>'+icon('next')+'</button>').join('')+
           (items.length?'':'<p class=empty>'+(m.job?.pending?'본문 검색 중…':q?'검색 결과가 없어요. 다른 검색어로 찾아보세요.':'표시할 기록이 없어요.')+'</p>')+'</div><footer>'+B('setup','단축어','set')+'</footer></aside>':'')+
           (r?'<section class=reader><div class=mb-nav hidden>'+I('match:prev','이전 일치','up')+
-            '<span class=mb-count aria-live=polite></span>'+I('match:next','다음 일치','down')+'</div><article class=scroll><div class=page><div class=title><div class=over>'+esc(label)+'</div><h1>'+esc(title(r))+'</h1><details><summary>기록 정보</summary>요청 #'+r.n+'</details>'+
-            (r.warning?'<small>원문 변경 또는 연결 확인 필요 · 이전 저장본을 표시합니다.</small>':'')+'<div class="row actions">'+B('edit:'+all.indexOf(r),'다른 모음집에도 담기')+
-            (r.diary?B('goDiary','일기장에서 열기'):'')+(!r.diary||r.ref?B('raw',m.raw?'독서용':'원문 보기')+(m.raw?B('copyRaw','원문 복사'):'')+(unlocked?B('audit','본문 검수'):''):'')+'</div></div><div class="prose '+(m.raw?'raw':'')+'">'+
+            '<span class=mb-count aria-live=polite></span>'+I('match:next','다음 일치','down')+'</div><article class=scroll><div class=page>'+recordTools(m,r,all.indexOf(r))+'<div class="prose '+(m.raw?'raw':'')+'">'+
             '</div></div></article><footer>'+
             I('previous','이전','prev','',idx<=0)+'<small>'+(idx+1)+' / '+items.length+'</small>'+I('next','다음','next','',idx+1>=items.length)+'</footer></section>':'')+'</main>'
       }
@@ -16711,6 +17026,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const article=find('article');
         if(article){
           const row=m.items.find(r=>r.q===m.q),key=positionKey(m);
+          article.parentElement.append(find('#recordTools'));
           paintReading(m,row,article);
           const place=data().places.find(p=>p.group===m.group&&p.q===m.q);
           const jump=!m.raw&&m.query?.trim()&&(m.jump||m.currentMatch!==key);
@@ -16751,7 +17067,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         const style=getComputedStyle(page.querySelector('.prose'));
         view.breaks=style.wordBreak;
         view.sizeKey=JSON.stringify([box.className,view.pageWidth,style.fontSize,style.fontFamily,style.lineHeight,style.wordBreak,
-          style.getPropertyValue('--gap'),style.getPropertyValue('--pad'),!!page.querySelector('details[open]')])
+          style.getPropertyValue('--gap'),style.getPropertyValue('--pad'),!!page.querySelector('#mb-members:not([hidden])')])
       }
       // A scroll and a resize can be delivered in either order. If the user
       // moved before the old scroll event arrived, measure once at the previous
@@ -16850,7 +17166,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
       }
       function back(){
         const m=ctx();
-        if(appearance.dismiss(true)||appearance.stop())return;
+        if(closeTools(true)||appearance.dismiss(true)||appearance.stop())return;
         if(m.page==='audit')return go('list');
         if(m.page==='preview')return go('setup');
         if(session.book&&m.page==='setup'&&m.setupFrom)return resume(m.setupFrom);
@@ -16883,6 +17199,8 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         m.scroll=find('.items')?.scrollTop??m.scroll;
         m.scrollSetup=find('.setup')?.scrollTop??m.scrollSetup;
         m.others=find('#others')?.open??m.others;
+        if(k==='tools')return openTools();
+        if(k!=='copyRaw')closeTools();
         if(appearance.act(m,k,v))return;
         if(k==='close')return closeReader();
         if(k==='manual'&&!s.book&&!run){fillFirst(s);return go('diary')}
@@ -16957,13 +17275,16 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
           goHit(el,el.mbView.index+(v==='prev'?-1:1));
           m.hitAt={key:positionKey(m),stamp:el.mbView.stamp,index:el.mbView.index};return
         }
-        if(k==='copyRaw'&&m.raw){
+        if(k==='copyRaw'){
           const row=m.items.find(r=>r.q===m.q),button=find('[data-a=copyRaw]');
           try{await navigator.clipboard.writeText(row.parts.map(p=>p.text).join(''));button.textContent='복사됨'}
           catch{button.textContent='원문을 선택해 복사하세요'}
           return
         }
-        if(k==='raw'){offscreen();return go('list',{raw:!m.raw})}
+        if(k==='raw'){
+          offscreen();go('list',{raw:!m.raw});
+          find('.source')?.focus({preventScroll:true});return
+        }
         if(k==='edit')offscreen();
         if(k==='edit')return go('edit',{edit:rows()[+v]?.q,origin:m.page});
         if(k==='replace'){
@@ -17021,7 +17342,12 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
         }
       }
       function invoke(cmd){click(cmd).catch(()=>{if(st?.multi){ctx().error='저장 실패 · 다른 탭에서 변경했다면 다시 열어 주세요.';show()}})}
+      box.addEventListener('keydown',e=>{
+        if(e.key==='Escape'&&!e.isComposing&&closeTools(true)){e.preventDefault();e.stopPropagation()}
+      });
+      box.addEventListener('focusin',e=>{if(!e.target.closest('#recordTools,.recordToggle'))closeTools()});
       box.onpointerdown=e=>{
+        if(!e.target.closest('#recordTools,.recordToggle'))closeTools(true);
         if(!e.target.closest('.look-menu,.looks'))appearance.dismiss()
       };
       box.onclick=e=>{const b=e.target.closest('button[data-a]');if(b&&!b.disabled)invoke(b.dataset.a)};

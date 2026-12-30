@@ -513,11 +513,12 @@ async function checkArchive(){
    for(const literal of ['[//]: # (닫히지 않음','[//]: # (첫째) 더 읽기 (끝)','[상태창]','<!-- 열린 글','출력하지 말라고 말했다.'])
      assert.equal(body(literal),literal);
    const command={name:'/스킵',review:true,rows:[{hint:{target:'general'}}]};
-   assert.equal(section(command),3);
-   assert.equal(section({...command,name:'/이어서'}),3);
+   // An index without a response cannot vote to collapse a shortcut.
+   assert.equal(section(command),2);
+   assert.equal(section({...command,name:'/이어서'}),2);
    assert.equal(section({...command,name:'회상'}),2);
    assert.equal(section({...command,pref:{on:false}}),0);
-   assert.equal(section({...command,review:false}),1);
+   assert.equal(section({...command,name:'회상',review:false}),1);
    const f={index:[],records:['첫','둘'].map(q=>({q,input:'/산책'}))};
    assert.equal(labels(f).get('둘'),'산책 02');
    f.records[0].hidden=true;f.records[0].title='변경';
@@ -563,6 +564,37 @@ async function checkArchive(){
    const panel='~~~상태창\n위치: 숲\n기분: 맑음\n시간: 아침\n~~~\n';
    const log='~~~PC\nOS: Windows\n저장 파일: C:\\maps\\trail.txt\n검색 기록: 길 찾기\n*화면을 보며 기록을 읽었다.*\n번역: "다음 주에 만나자."\n[휴지통] 비어 있음\n';
    const closed=log+'~~~\n',scene='*그는 모니터의 전원을 꺼버렸다.*\n\n',note='[//]: # (출력 금지)\n';
+   // A complete quoted lead and an independent record. Do not extend
+   // the end of the range to include already excluded control lines.
+   const lead=['<!-- control: start -->','“가벼운 산책을 떠나요.”','---','10:00 | 날씨 맑음 | 도보 | 거리',
+     '~~~사용자 정보','의상: 모자','위치: 공원','~~~'].join('\n')+'\n';
+   const record='~~~\n📱 휴대폰\n알림: 아침 약속\n메모: 숲길 🌲\n[//]: # (안쪽 예시)\n~~~\n추신: 내일 다시 만나자.\n';
+   for(const nl of ['\n','\r\n'])for(const image of ['','![](https://example.invalid/scene)\n']){
+     const raw=(lead+image+record+note+note).replaceAll('\n',nl),want=record.replaceAll('\n',nl);
+     const edges=[0,raw.indexOf(nl)+1,raw.indexOf(want)+2,raw.indexOf('🌲')+1,raw.lastIndexOf('[//]')+2,raw.length];
+     const parts=edges.slice(1).map((end,i)=>({id:String(i),text:raw.slice(edges[i],end)}));
+     const item={parts,q:'demo',request:'',manualType:'letter'};
+     const original=JSON.stringify(item);
+     for(const kind of ['phone','general',P.selectType(item)]){
+       const body=cache(item,kind),shown=displayed(item,body);
+       assert.equal(shown,want);
+       assert.equal(cache(item,kind),body);
+       assert(!P.info.snippet(item,P.view(item,body)).includes('산책'));
+       assert(!P.flow.matches(item,body,'산책').length);
+       assert.equal(shown.slice(...P.flow.matches(item,body,'숲길')[0]),'숲길');
+       assert(!P.info.analyze(item,kind,body).error);
+       assert(displayed(item,cache({...item,ref:item.q,diary:{}},kind)).includes('산책'));
+       assert(displayed(item,cache({...item,incomplete:true},kind)).includes('산책'));
+       assert(displayed(item,cache({...item,request:'명언과 상태창'},kind)).includes('산책'));
+     }
+     assert.equal(JSON.stringify(item),original);
+     assert.equal(parts.map(p=>p.text).join(''),raw)
+   }
+   for(const prefix of [lead.replace('---\n',''),lead+'![기록 설명](local)\n',lead+'다른 이야기\n',
+     lead.replace('10:00 | 날씨 맑음 | 도보 | 거리','<!-- scene: 날씨 10:00 -->')]){
+     const item={parts:[{text:prefix+record}]};
+     assert(displayed(item,P.inspect(item,'phone')).includes('산책'))
+   }
    for(const kind of ['general','pc','phone','doc','report','letter','chat','sns','board']){
      for(const [source,want] of [
        [panel+closed+note,closed],[closed+scene+note,closed],
@@ -591,11 +623,11 @@ async function checkArchive(){
      createTextNode:text=>({textContent:text,visible:text}),
      createDocumentFragment:()=>doc.createElement('fragment'),
      createElement(tag){
-       const nodes=[];
+       const nodes=[],classes=new Set();
        return {tag,ownerDocument:doc,dataset:{},style:{setProperty(){}},setAttribute(){},
          append(...a){nodes.push(...a)},replaceChildren(...a){nodes.splice(0,nodes.length,...a)},
-         classList:{add(){}},get textContent(){return nodes.map(n=>n.textContent).join('')},
-         get visible(){return this.className==='mb-syntax'?'':nodes.map(n=>n.visible).join('')}}
+         classList:{add(k){classes.add(k)}},get textContent(){return nodes.map(n=>n.textContent).join('')},
+         get visible(){return this.className==='mb-syntax'&&!classes.has('mb-reveal')?'':nodes.map(n=>n.visible).join('')}}
      }
    };
    // Synthetic messages only. Keep the source, not a second copy of the conversation.
@@ -609,6 +641,44 @@ async function checkArchive(){
      assert.equal(row.parts[0].text,text);
      return {d,plan,t,kinds:plan.groups.map(x=>x.kind),turns:d.nodes.filter(n=>n.kind==='메시지')}
    };
+   // A complete roster and the first speaker must agree. These are synthetic.
+   const roomText='--- 💬 바닷길 (3) ---\n🟢 산호 (온라인)\n🔴 파도 (2분 전)\n🟢 등대 (활동 중)\n---\n[2031.08.02]\n파도: 산책할까?\n등대: 좋아';
+   const members=t=>flow.roster(channel(t).plan);
+   assert.deepEqual(members(roomText),{start:1,end:4,count:3});
+   for(const other of [
+     roomText.replace('(3)','(2)').replace('🟢 등대 (활동 중)\n',''),
+     roomText.replace('파도:','노을:'),roomText.replace('(온라인)','(번역문)'),
+     roomText.replace('🟢 산호','🟢 등대'),roomText.replace('🔴 파도','사진: 파도'),
+     roomText.replace('🟢 산호 (온라인)','[시스템] 입장'),roomText.replace('🟢 산호 (온라인)','[사진을 삭제했습니다]'),
+     '산호: 이런 모임이 있어.\n'+roomText,'~~~js\n'+roomText+'\n~~~'
+   ])assert.equal(members(other),undefined);
+   const heading=(text,q)=>{
+     const root=doc.createElement('pre'),d=channel(text);
+     assert(!flow.render(root,text,d.plan,flow.matches({parts:[{text}]},null,q)).reason);
+     assert.equal(root.textContent,text);
+     return root.visible
+   };
+   assert(heading(roomText,'바닷길').startsWith('💬 바닷길 (3)'));
+   assert(heading(roomText,'---').startsWith('---'));
+   assert(heading(roomText.replace('(3)','(4)'),'바닷길').startsWith('---'));
+   const outline='□ 작업 계획\n├ 장소: 도서관\n├ 내용: 산책을 마치면 읽은 책을 제자리에 돌려놓고 다음 독자를 위해 자리를 정리합니다.\n└ 참고: 아래 표';
+   assert(channel(outline.replace('작업 계획','준비 사항'),'doc').kinds.includes('art'));
+   const sample=channel(outline,'doc');
+   assert(!sample.kinds.includes('art'));
+   const plan=sample.plan;
+   assert.equal(plan.groups.filter(x=>x.kind==='list').length,3);
+   const view=doc.createElement('pre');
+   assert(!flow.render(view,outline,plan,flow.matches({parts:[{text:outline}]},null,'산책')).reason);
+   assert.equal(view.textContent,outline);
+   for(const block of ['~~~js\nconst key = "x";\n~~~','├── folder/\n└── file.txt','| 이름 | 수량 |\n|---|---|\n| 열쇠 | 1 |']){
+     const src=channel(block,'doc');
+     assert(!src.kinds.includes('list'))
+   }
+   const branch='  ┝ 장소: 도서관\r\n  ┝ 대상: 동아리\r\n  ┕ 비고: 천천히 읽기';
+   assert.deepEqual(channel(branch,'doc').kinds,['list','list','list']);
+   for(const block of ['📂 root\n'+branch,branch.replace('대상:','대상: a.txt'),branch.replace('  ┕','    ┕'),
+     '~~~js\n'+branch+'\n~~~','├── 자료\n│   └── 정리','┌─────────┐\n│ 대상: 모두 │\n└─────────┘'])
+     assert(!channel(block,'doc').kinds.includes('list'));
    const chat='~~~\n[여울]\n[사진: 해안 지도]\nWAIT (잠깐)\n산책 가자.\n\n[민들레]\n좋아!\n~~~';
    for(const type of ['general','chat']){
      const x=channel(chat,type);
@@ -635,12 +705,22 @@ async function checkArchive(){
    assert.equal(P.selectType(anon),'general');assert.equal(P.selectType({...anon,manualType:'chat'}),'chat');
    assert.equal(P.selectType({...anon,manualType:'auto',ruleType:'chat'}),'general');
    assert.equal(P.selectType({...anon,manualType:'doc',ruleType:'chat'}),'doc');
-   for(const name of ['스킵','이어생성방지']){
-     const hint=Folio.classify({status:'linked',hits:[{name}],parts:[{text:'다음 날이 되었다.'}],field:{gaps:['']}});
-     const choice={name,review:true,rows:[{hint}]};
-     assert.equal(P.section(choice),3);
-     assert.equal(P.section({...choice,rows:[{hint:{...hint,structured:true}}]}),2);
-     assert.equal(P.section({...choice,pref:{on:false}}),0)
+   for(const name of ['독립진행','세계진행','스킵','하루진행','키스신','평판','이어생성방지']){
+     const item=(text,extra='')=>{
+       const x={status:'linked',hits:[{name,kind:'marker'}],parts:[{text}],field:{gaps:['',extra]}};
+       return {...x,hint:Folio.classify(x)}
+     };
+     const story=item('다음 날이 되었다.'),choice={name,review:true,rows:[story]};
+     const original=JSON.stringify(choice);
+     assert.equal(P.section(choice),name==='평판'?2:3);
+     for(const row of [item('시간: 낮\n장소: 공원'),item('보고서\n작성자: 별\n제목: 산책'),
+       item('저녁이 되었다.','일기 한 편'),{...story,status:'partial'},{...story,alternate:true},{hint:story.hint}]){
+       assert.equal(P.section({...choice,rows:[row]}),2);
+       assert.equal(P.section({...choice,rows:[story,row]}),2)
+     }
+     assert.equal(P.section({...choice,pref:{on:false}}),0);
+     assert.equal(P.section({...choice,collected:true}),0);
+     assert.equal(JSON.stringify(choice),original)
    }
    const f=Folio.blank(),key='id:'+'1'.repeat(24);
    for(let i=0;i<5;i++){
