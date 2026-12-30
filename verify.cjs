@@ -437,10 +437,10 @@ assert.ok(fallback.reader.includes('<p>앞\n**글**\n끝</p>'));
 async function checkArchive(){
  const crypto=require('node:crypto').webcrypto;
  const localKeys=['/일기'];
- const {Archive,indexBook,Exchange,RoomOwner,fingerprint,filterSaved,savedUnits,analyze,buildBook,reconcileBook}=
+ const {Folio,Archive,indexBook,Exchange,RoomOwner,fingerprint,filterSaved,savedUnits,analyze,buildBook,reconcileBook}=
    Function('crypto','keys',js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+
    js.slice(js.indexOf('  function filterSaved('),js.indexOf('  const reader=btn('))+
-   ';return {Archive,indexBook,Exchange,RoomOwner,fingerprint,filterSaved,savedUnits,analyze,buildBook,reconcileBook}')(crypto,localKeys);
+   ';return {Folio,Archive,indexBook,Exchange,RoomOwner,fingerprint,filterSaved,savedUnits,analyze,buildBook,reconcileBook}')(crypto,localKeys);
  const id='b'.repeat(24),key='crackHistory.preferences.v1';
  async function fixture(numbers){
    const entries=numbers.map(n=>{
@@ -454,6 +454,87 @@ async function checkArchive(){
    return {rooms:[{id,book,catalog,edits,picks:[]}],settings:{[key]:{schema:1,common:['/일기'],rooms:{},preferences:{}}}};
  }
  const a=await fixture([1,2]),b=await fixture([3,1]);
+ // One physical response can be collected through either storage path.
+ {
+   const diaries=await fixture([1,2]),general=await fixture([]);
+   const f=general.rooms[0].book.folio=Folio.blank();
+   f.records=diaries.rooms[0].book.entries.map(({request:q,response:r})=>({
+     q:q.id,n:q.number,request:q.text,input:q.text,parts:[{id:r.id,text:r.text}],
+     links:['general','letter'],removed:[],hidden:false,sign:'test',title:'일반 '+q.id
+   }));
+   diaries.rooms[0].edits.d1={title:'일기 제목',favorite:true};
+   for(const [local,foreign] of [[diaries,general],[general,diaries]]){
+     const checked=await Archive.decode(await Archive.encode(foreign));
+     const plan=await Archive.plan(local,checked.body.data,checked);
+     assert.equal(plan.stats.shared,2);
+     const room=plan.updates[0],book=room.book,folio=book.folio;
+     assert.equal(book.entries.length,2);
+     assert.equal(folio.records.length,0);
+     assert.equal(folio.refs.length,2);
+     assert(!folio.refs.some(x=>'parts' in x||'request' in x));
+     assert.equal(room.edits.d1.title,'일기 제목');
+     assert.equal(folio.refs[0].title,'일반 q1');
+     assert.deepEqual(folio.links[0].links,['general','letter']);
+     const next={rooms:[room],settings:plan.settings};
+     const back=(await Archive.decode(await Archive.encode(next))).body.data;
+     assert.deepEqual(Folio.originals(back.rooms[0].book).map(r=>r.parts),f.records.map(r=>r.parts));
+     assert.equal((await Archive.plan(back,foreign)).updates.length,0);
+     back.rooms[0].book.folio.refs[0].ids[0]='wrong';
+     await assert.rejects(Archive.encode(back));
+   }
+   for(const change of [
+     r=>r.parts[0].id='regenerated', r=>r.parts[0].text+=' 수정',
+     r=>r.parts.push({id:'extra',text:'이어쓰기'}), r=>r.request+=' 변경'
+   ]){
+     const other=structuredClone(general);
+     change(other.rooms[0].book.folio.records[0]);
+     for(const [local,foreign] of [[diaries,other],[other,diaries]]){
+       const plan=await Archive.plan(local,foreign);
+       assert.equal(plan.stats.held,1);
+       assert.equal(plan.stats.shared,1);
+       assert.equal(plan.updates[0].book.folio.refs[0].q,'q2');
+     }
+   }
+ }
+ {
+   const sid='a'.repeat(24),key='id:'+sid,request='(shortcut:'+sid+':편지) 추가',
+     field=Folio.parse({text:request,path:'content'},Folio.known);
+   assert.equal(Folio.types.length,10);
+   assert.equal(field.hits[0].id,sid);
+   assert.equal(field.gaps.at(-1),' 추가');
+   assert.equal(Folio.parse({text:'"'+request+'"'},Folio.known).hits.length,0);
+   assert(!Folio.shareable(key,null)&&!Folio.shareable('typed:편지','owner'));
+   const parts=[{id:'m1',text:'첫 줄'},{id:'m2',text:'끝 줄'}];
+   const item={q:'q9',n:9,room:id,request,field,hits:field.hits,parts,status:'linked'};
+   const hint=Folio.classify(item);
+   assert(Folio.classify({...item,status:'partial'}).review);
+   assert(Folio.classify({...item,hits:field.hits.concat(field.hits)}).review);
+   const index=[{q:item.q,n:item.n,room:id,status:item.status,hits:field.hits,ids:['m1','m2'],options:[],sign:'abc',hint}];
+   const scan={index,full:true,live:new Map([[item.q,item]])};
+   const common=Folio.shared(),s={common},choice={key,on:true,target:'letter',local:true};
+   assert.equal(Folio.project(s,scan,[]).f.records.length,0);
+   common.rules.push({key,on:false,target:'general'});
+   assert.equal(Folio.project(s,scan).f.records.length,0);
+   const f=Folio.project(s,scan,[choice]).f;
+   assert.deepEqual(f.records[0].parts,parts);
+   assert.deepEqual(f.records[0].links,['letter']);
+   const local=await fixture([1]),remote=await fixture([1]);
+   local.rooms[0].book.folio=f;
+   const g=remote.rooms[0].book.folio=structuredClone(f);
+   g.records[0].links.push('general','phone');
+   f.records[0].removed.push('phone');
+   f.records[0].hidden=true;
+   const checked=await Archive.decode(await Archive.encode(remote));
+   const merged=await Archive.plan(local,checked.body.data,checked);
+   const records=merged.updates[0].book.folio.records;
+   assert.equal(records.length,1);
+   assert.deepEqual(records[0].links,['letter','general']);
+   assert(records[0].hidden&&merged.stats.conflicts);
+   local.rooms[0]=merged.updates[0];
+   assert.equal((await Archive.plan(local,remote)).updates.length,0);
+   g.records[0].parts=[];
+   await assert.rejects(Archive.encode(remote));
+ }
  a.rooms[0].edits.d1={title:'현재',favorite:false};
  b.rooms[0].edits={d1:{title:'새 제목'},d2:{title:'이전',favorite:true,excluded:true}};
  b.rooms[0].position={uid:'d1',id:'q3',sourceId:'r3',fraction:.6};
@@ -461,7 +542,7 @@ async function checkArchive(){
  const raw=await Archive.encode(b);
  const {body}=await Archive.decode(raw);
  assert.equal(body.appVersion,version);
- assert.equal(body.minReader,'0.7.0');
+ assert.equal(body.minReader,'0.8.0');
  assert.deepEqual(body.data,JSON.parse(JSON.stringify(b)));
  await assert.rejects(Archive.decode(raw.replace('새 제목','다른 제목')),/checksum/);
  await assert.rejects(Archive.decode(raw.replace('"formatVersion":1','"formatVersion":9')),/version/);
