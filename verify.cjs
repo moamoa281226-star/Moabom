@@ -38,8 +38,8 @@ assert.equal(field('name'),'모아봄');
 assert.equal(field('namespace'),'local.crack.history');
 assert.equal(field('match'),'https://crack.wrtn.ai/*');
 const version='0.9.1',manager=field('version');
-assert.equal(manager,'0.9.0.13');
-assert(js.includes("version:'"+version+"',channel:'시험판',candidate:'RC3',build:'T11.2'"));
+assert.equal(manager,'0.9.0.14');
+assert(js.includes("version:'"+version+"',channel:'시험판',candidate:'RC3',build:'T11.3'"));
 assert.ok(read('CHANGELOG.md').includes('## '+version+' RC3'));
 assert(!js.includes('#app .single{')&&js.includes('#app .rcAnswers .answerRow'));
 assert(js.includes("get(':scope > [role=status].notice')"));
@@ -1567,14 +1567,14 @@ async function checkArchive(){
  assert(unit.includes('target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"')&&!unit.includes('post.disabled'));
  const run=(store,source=unit)=>Function('release','window','trial','storageKey','localStorage','GM_listValues','GM_getValue','GM_setValue',
    'const lifetime=new AbortController();'+source.replace('return {version,init,home','return {issues,comment,due,catalog,recent,clearErrors,version,init,home')+';return Support')(
-   {version,candidate:'RC3',build:'T11.2'},{addEventListener(){}},false,'old',{getItem:()=>null},()=>[...store.keys()],(k,d)=>store.get(k)??d,(k,v)=>store.set(k,v));
+   {version,candidate:'RC3',build:'T11.3'},{addEventListener(){}},false,'old',{getItem:()=>null},()=>[...store.keys()],(k,d)=>store.get(k)??d,(k,v)=>store.set(k,v));
  const desk=run(new Map());
  assert.equal(desk.version,version);
  desk.issues.forEach((x,i)=>{
    assert(Number.isSafeInteger(x.no)&&x.no>0&&(!i||desk.issues[i-1].no>x.no));
    assert((/^\d+\.\d+\.\d+(?: RC\d+ · T\d+)?$/.test(x.target)&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)));
  });
- assert.equal(desk.comment('read',0,0,0),'[모아봄 0.9.1 RC3 · T11.2] MB-COL-01\n글 읽기 · 글이 빠졌어요');
+ assert.equal(desk.comment('read',0,0,0),'[모아봄 0.9.1 RC3 · T11.3] MB-COL-01\n글 읽기 · 글이 빠졌어요');
  assert.equal(new Set(desk.catalog.map(x=>x[0])).size,desk.catalog.length);
  const owner={},other={};
  for(let n=0;n<12;n++)desk.observe(owner,'MB-ERR-SAVE-01');
@@ -1584,7 +1584,7 @@ async function checkArchive(){
  desk.resolved(owner);assert.equal(desk.recent().at(-1).retry,'성공');
  assert(!desk.comment('collect',4,0,0,null,owner).includes('MB-ERR-'));
  desk.clearErrors();assert.equal(desk.recent().length,0);
- const simulated=unit.replace(/const issues=\[[\s\S]*?\];/,"const issues=[{no:3,target:'0.9.1 RC3 · T11.2',date:'2026-01-01'}];");
+ const simulated=unit.replace(/const issues=\[[\s\S]*?\];/,"const issues=[{no:3,target:'0.9.1 RC3 · T11.3',date:'2026-01-01'}];");
  for(const previous of ['', '{}']){
    const store=new Map(),app=run(store,simulated);
    app.init(previous);assert.equal(!!app.due(),!!previous);

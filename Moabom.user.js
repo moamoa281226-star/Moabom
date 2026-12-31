@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.9.0.13
+// @version      0.9.0.14
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -15,7 +15,7 @@
 // @grant        GM_listValues
 // @grant        GM_deleteValue
 // ==/UserScript==
-// 모아봄 0.9.1 RC3 · 시험판 · T11.2
+// 모아봄 0.9.1 RC3 · 시험판 · T11.3
 
 // CrackShelf 0.18.4 분리본 CrackShelf-Collector.js의
 // page11, scan(history), role9, content9를 바탕으로 작성.
@@ -33,7 +33,7 @@
   try{
 (function moabom(trial,GM_getValue,GM_setValue){
   'use strict';
-  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11.2'});
+  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11.3'});
   const releaseName='모아봄 '+release.version+' '+release.candidate+' · '+release.channel+' · '+release.build;
   const room = () => location.origin === 'https://crack.wrtn.ai'
     && location.pathname.match(/\/episodes\/([a-f\d]{24})(?:\/|$)/i)?.[1] || '';
@@ -13038,7 +13038,7 @@ function parse(field,known){
 
   // Installation-wide, never part of the content archive.
   const Updates=(()=>{
-    const running='0.9.0.13';
+    const running='0.9.0.14';
     const install='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.user.js';
     const endpoint='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.update.json';
     const key='moabom.updates.v1.',day=86400000,hour=3600000;
@@ -13155,7 +13155,6 @@ function parse(field,known){
         .catch(()=>{failed=true}).finally(()=>{pending=null;liveCheck=null;refresh()});
       return pending
     }
-    const notice='<details><summary>자동 확인은 어떻게 하나요?</summary><p>크랙 채팅방을 열면 하루 한 번 GitHub에서 새 버전과 바뀐 내용을 확인해요. 새로고침하면 마지막 확인 후 5분이 지났을 때 다시 확인해요. 대화나 기록은 보내지 않아요. 접속할 때 IP 주소가 전달될 수 있어요.</p><p>여기서 끄면 홈 알림과 실행 버튼의 점이 사라져요. 직접 확인은 계속할 수 있어요. Tampermonkey 자체 업데이트 설정은 따로 유지돼요.</p></details>';
     const button=(id,t)=>'<button type="button" data-update="'+id+'">'+t+'</button>';
     const link='<a href="'+install+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">업데이트하러 가기</a>';
     const help='<details><summary>설치 주소와 도움말</summary><p>열리지 않으면 설치 주소를 복사해 Tampermonkey를 사용하는 브라우저에서 열어 주세요. 코드만 보일 수도 있어요.</p>'+
@@ -13187,7 +13186,7 @@ function parse(field,known){
       el.innerHTML='<h3>업데이트</h3><p>'+result+'</p><small class="updateSummary"></small>'+
         (v?link+guide:'')+button('check',failed||get('failed')?'다시 확인':'업데이트 확인')+
         button('auto','자동 확인 '+(enabled()?'끄기':'켜기'))+
-        '<small>사용 중인 버전 '+running+(c?'<br>마지막 확인 '+new Date(c.time).toLocaleString('ko-KR'):'')+'</small>'+notice+
+        '<small>사용 중인 버전 '+running+(c?'<br>마지막 확인 '+new Date(c.time).toLocaleString('ko-KR'):'')+ '</small>'+
         (v||!c||failed||get('failed')||age(c.time)>=day?help:'');
       if(v)describe(el.querySelector('.updateSummary'),v);
       if(focus)el.querySelector('[data-update='+focus+']')?.focus({preventScroll:true});
@@ -13948,15 +13947,15 @@ function history(){
       const b=node=document.createElement('button');
       b.id='moabom-launch';b.type='button';
       b.setAttribute('aria-label','모아봄 열기');
-      b.style.cssText='all:initial;box-sizing:border-box;display:grid;place-items:center;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;width:44px;height:44px;border-radius:50%;color:#fffdf9;outline:none;-webkit-tap-highlight-color:transparent';
-      b.innerHTML='<span aria-hidden="true" style="pointer-events:none;display:grid;place-items:center;position:relative;width:32px;height:32px;border-radius:50%;background:#66598c;box-shadow:inset 0 0 0 1px #ffffff30,0 1px 4px #32234b38"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg><i style="position:absolute;right:0;top:0;width:7px;height:7px;background:#ffc48d;border-radius:50%;box-shadow:0 0 0 1.5px #493d69" hidden></i></span>';
+      b.style.cssText='all:initial;box-sizing:border-box;display:grid;place-items:center;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;width:44px;height:44px;border-radius:50%;color:#264f75;outline:none;-webkit-tap-highlight-color:transparent';
+      b.innerHTML='<span aria-hidden="true" style="pointer-events:none;display:grid;place-items:center;position:relative;width:32px;height:32px;border-radius:50%;background:#d9edfc;box-shadow:inset 0 0 0 1px #7398b8,0 1px 4px #264f7526"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg><i style="position:absolute;right:0;top:0;width:7px;height:7px;background:#1565c0;border-radius:50%;box-shadow:0 0 0 1.5px #fff" hidden></i></span>';
       Updates.watch(on=>{
         if(node!==b)return;
         b.querySelector('i').hidden=!on;
         b.setAttribute('aria-label',on?'모아봄 열기 · 새 버전 있음':'모아봄 열기')
       });
       const style=document.createElement('style');
-      style.textContent='button:focus-visible:not([data-pointer])>span{outline:2px solid #514274;outline-offset:2px;box-shadow:0 0 0 2px white!important}';
+      style.textContent='button:focus-visible:not([data-pointer])>span{outline:2px solid #264f75;outline-offset:2px;box-shadow:0 0 0 2px white!important}';
       shadow.append(style);
       b.onpointerdown=e=>{
         if(e.button!==0||e.isPrimary===false||!valid(s,b)||reader.open)return;
