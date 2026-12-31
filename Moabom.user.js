@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.9.0.12
+// @version      0.9.0.13
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -15,7 +15,7 @@
 // @grant        GM_listValues
 // @grant        GM_deleteValue
 // ==/UserScript==
-// 모아봄 0.9.1 RC3 · 시험판 · T11.1
+// 모아봄 0.9.1 RC3 · 시험판 · T11.2
 
 // CrackShelf 0.18.4 분리본 CrackShelf-Collector.js의
 // page11, scan(history), role9, content9를 바탕으로 작성.
@@ -33,7 +33,7 @@
   try{
 (function moabom(trial,GM_getValue,GM_setValue){
   'use strict';
-  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11.1'});
+  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11.2'});
   const releaseName='모아봄 '+release.version+' '+release.candidate+' · '+release.channel+' · '+release.build;
   const room = () => location.origin === 'https://crack.wrtn.ai'
     && location.pathname.match(/\/episodes\/([a-f\d]{24})(?:\/|$)/i)?.[1] || '';
@@ -13038,7 +13038,7 @@ function parse(field,known){
 
   // Installation-wide, never part of the content archive.
   const Updates=(()=>{
-    const running='0.9.0.12';
+    const running='0.9.0.13';
     const install='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.user.js';
     const endpoint='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.update.json';
     const key='moabom.updates.v1.',day=86400000,hour=3600000;
@@ -13065,8 +13065,22 @@ function parse(field,known){
       return a.sort((x,y)=>y.time-x.time)[0]
     }
     let pending,liveCheck,lastAttempt=-Infinity,failed=false;
-    function due(){
-      return age(cache()?.time)>=day&&age(get('attempt'))>=hour&&performance.now()-lastAttempt>=hour
+    function due(reload=false){
+      const c=cache(),attempt=get('attempt');
+      const recentSuccess=c&&age(c.time)<day&&age(attempt)<Infinity&&attempt<=c.time&&!get('failed');
+      const interval=reload&&recentSuccess?5*60000:hour;
+      const stale=age(c?.time)>=day||reload||get('failed')===true;
+      return stale&&age(c?.time)>=interval&&age(attempt)>=interval&&performance.now()-lastAttempt>=interval
+    }
+    function visit(visible,reload=false){
+      if(trial||!visible()||!enabled())return;
+      const automaticAllowed=()=>{
+        try{return visible()&&enabled()&&JSON.parse(GM_getValue(key+'off','false'))===false}
+        catch{return false}
+      };
+      if(!automaticAllowed())return;
+      if(pending||due(reload)||navigator.locks?.request&&age(get('attempt'))<6000)
+        return check(false,automaticAllowed,reload)
     }
     function offer(manual=false){
       const floor=get('floor');if(valid(floor)&&compare(floor,running)>0)return;
@@ -13115,14 +13129,14 @@ function parse(field,known){
         return {version:data.version,summary:summaryOf(data)}
       }finally{clearTimeout(timer)}
     }
-    function check(manual,visible){
+    function check(manual,visible,reload=false){
       if(pending){if(!manual&&liveCheck)liveCheck=visible;return pending}
       liveCheck=manual?null:visible;
       const before=cache()?.time,start=now();
       async function task(){
         const current=cache();
         const floor=get('floor');
-        if(!(liveCheck||visible)()||valid(floor)&&compare(floor,running)>0||!manual&&(!enabled()||!due()))return;
+        if(!(liveCheck||visible)()||valid(floor)&&compare(floor,running)>0||!manual&&(!enabled()||!due(reload)))return;
         if(current&&current.time!==before&&current.time>=start)return;
         lastAttempt=performance.now();
         const saved=put('attempt',now());
@@ -13141,7 +13155,7 @@ function parse(field,known){
         .catch(()=>{failed=true}).finally(()=>{pending=null;liveCheck=null;refresh()});
       return pending
     }
-    const notice='<details><summary>자동 확인은 어떻게 하나요?</summary><p>모아봄 홈을 열면 하루 한 번 GitHub에서 새 버전과 바뀐 내용을 확인해요. 대화나 기록은 보내지 않아요. 접속할 때 IP 주소가 전달될 수 있어요.</p><p>여기서 끄면 홈 알림과 실행 버튼의 점이 사라져요. 직접 확인은 계속할 수 있어요. Tampermonkey 자체 업데이트 설정은 따로 유지돼요.</p></details>';
+    const notice='<details><summary>자동 확인은 어떻게 하나요?</summary><p>크랙 채팅방을 열면 하루 한 번 GitHub에서 새 버전과 바뀐 내용을 확인해요. 새로고침하면 마지막 확인 후 5분이 지났을 때 다시 확인해요. 대화나 기록은 보내지 않아요. 접속할 때 IP 주소가 전달될 수 있어요.</p><p>여기서 끄면 홈 알림과 실행 버튼의 점이 사라져요. 직접 확인은 계속할 수 있어요. Tampermonkey 자체 업데이트 설정은 따로 유지돼요.</p></details>';
     const button=(id,t)=>'<button type="button" data-update="'+id+'">'+t+'</button>';
     const link='<a href="'+install+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">업데이트하러 가기</a>';
     const help='<details><summary>설치 주소와 도움말</summary><p>열리지 않으면 설치 주소를 복사해 Tampermonkey를 사용하는 브라우저에서 열어 주세요. 코드만 보일 수도 있어요.</p>'+
@@ -13283,7 +13297,7 @@ function parse(field,known){
       if(pending&&liveCheck)liveCheck=visible;
       frame=requestAnimationFrame(evaluate)
     }
-    return {home,settings,leave,watch,refresh,recheck:()=>resume?.()}
+    return {home,settings,leave,watch,refresh,visit,recheck:()=>resume?.()}
   })();
 
   // Editorial desk. The only release-specific content lives here, newest first.
@@ -13867,6 +13881,13 @@ function history(){
   const launcher=(()=>{
     const key='moabom.launch.position.v1',size=44;
     let node,bound,lock=false,drag,skip,position=null;
+    let reloadVisit=!trial&&performance.getEntriesByType?.('navigation')?.[0]?.type==='reload';
+    function onVisit(){
+      if(trial||lifetime.signal.aborted||!node||document.hidden||reader.open||!valid(bound,node))return;
+      const s=bound,b=node,reload=reloadVisit;
+      reloadVisit=false;
+      Updates.visit(()=>!lifetime.signal.aborted&&!document.hidden&&!reader.open&&valid(s,b),reload)
+    }
     const outer=document.createElement('div');
     if(!trial)dispose=()=>{outer.remove();host.remove()};
     outer.id='moabom-launch-host';
@@ -13927,15 +13948,16 @@ function history(){
       const b=node=document.createElement('button');
       b.id='moabom-launch';b.type='button';
       b.setAttribute('aria-label','모아봄 열기');
-      b.style.cssText='all:initial;box-sizing:border-box;display:grid;place-items:center;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;width:44px;height:44px;border-radius:50%;color:#093957';
-      b.innerHTML='<span aria-hidden="true" style="pointer-events:none;display:grid;place-items:center;position:relative;width:32px;height:32px;border-radius:50%;background:#86d7ff;box-shadow:inset 0 0 0 1.5px #156189,0 2px 6px #14395038"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg><i style="position:absolute;right:0;top:0;width:7px;height:7px;background:#c72f37;border-radius:50%;box-shadow:0 0 0 1.5px white" hidden></i></span>';
+      b.style.cssText='all:initial;box-sizing:border-box;display:grid;place-items:center;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;width:44px;height:44px;border-radius:50%;color:#fffdf9;outline:none;-webkit-tap-highlight-color:transparent';
+      b.innerHTML='<span aria-hidden="true" style="pointer-events:none;display:grid;place-items:center;position:relative;width:32px;height:32px;border-radius:50%;background:#66598c;box-shadow:inset 0 0 0 1px #ffffff30,0 1px 4px #32234b38"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg><i style="position:absolute;right:0;top:0;width:7px;height:7px;background:#ffc48d;border-radius:50%;box-shadow:0 0 0 1.5px #493d69" hidden></i></span>';
       Updates.watch(on=>{
         if(node!==b)return;
         b.querySelector('i').hidden=!on;
         b.setAttribute('aria-label',on?'모아봄 열기 · 새 버전 있음':'모아봄 열기')
       });
-      b.onfocus=()=>{b.style.outline='2px solid #126392';b.style.outlineOffset='2px'};
-      b.onblur=()=>{b.style.outline=''};
+      const style=document.createElement('style');
+      style.textContent='button:focus-visible:not([data-pointer])>span{outline:2px solid #514274;outline-offset:2px;box-shadow:0 0 0 2px white!important}';
+      shadow.append(style);
       b.onpointerdown=e=>{
         if(e.button!==0||e.isPrimary===false||!valid(s,b)||reader.open)return;
         skip=null;
@@ -13969,11 +13991,18 @@ function history(){
         open(s,b)
       };
       shadow.append(b);outer.style.display='block';
-      if(!outer.isConnected)document.body.append(outer)
+      if(!outer.isConnected)document.body.append(outer);
+      // Initial bind runs in reset() just before the reader host is mounted.
+      queueMicrotask(()=>{if(node===b)onVisit()})
     }
     if(!trial){
-      for(const name of ['focus','pageshow'])window.addEventListener(name,Updates.refresh);
-      document.addEventListener('visibilitychange',Updates.refresh)
+      const opts={capture:true,passive:true,signal:lifetime.signal};
+      window.addEventListener('pointerdown',()=>{if(node&&!node.hasAttribute('data-pointer'))node.setAttribute('data-pointer','')},opts);
+      window.addEventListener('keydown',e=>{if(e.key==='Tab')node?.removeAttribute('data-pointer')},opts);
+      window.addEventListener('focus',Updates.refresh,opts);
+      const returnToPage=()=>{Updates.refresh();onVisit()};
+      window.addEventListener('pageshow',returnToPage,opts);
+      document.addEventListener('visibilitychange',returnToPage,opts)
     }
     return {bind,open:s=>open(s,node),close,hide:()=>{outer.style.display='none'},reset:()=>save(null)}
   })();
