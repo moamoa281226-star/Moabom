@@ -1,7 +1,7 @@
 // Run from the repository root with Node.js. No network or user records.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const files=['CHANGELOG.md','LICENSES.txt','Moabom.user.js','Moabom.version.json','README.md','export.js','verify.cjs'];
+const files=['CHANGELOG.md','LICENSES.txt','Moabom.update.json','Moabom.user.js','Moabom.version.json','README.md','export.js','verify.cjs'];
 function inventory(dir=''){
  return fs.readdirSync(path.join(__dirname,dir),{withFileTypes:true}).flatMap(d=>{
    if(!dir&&d.name==='.git')return [];
@@ -38,8 +38,8 @@ assert.equal(field('name'),'모아봄');
 assert.equal(field('namespace'),'local.crack.history');
 assert.equal(field('match'),'https://crack.wrtn.ai/*');
 const version='0.9.1',manager=field('version');
-assert.equal(manager,'0.9.0.11');
-assert(js.includes("version:'"+version+"',channel:'시험판',candidate:'RC3',build:'T11'"));
+assert.equal(manager,'0.9.0.12');
+assert(js.includes("version:'"+version+"',channel:'시험판',candidate:'RC3',build:'T11.1'"));
 assert.ok(read('CHANGELOG.md').includes('## '+version+' RC3'));
 assert(!js.includes('#app .single{')&&js.includes('#app .rcAnswers .answerRow'));
 assert(js.includes("get(':scope > [role=status].notice')"));
@@ -54,8 +54,16 @@ assert.deepEqual(releaseInfo,{schema:1,version:manager});
 assert.match(releaseInfo.version,/^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2,3}$/);
 assert.equal(releaseText.trim(),JSON.stringify(releaseInfo));
 assert.deepEqual([...js.matchAll(/const running='([^']+)';/g)].map(x=>x[1]),[manager]);
-assert.deepEqual([...js.matchAll(/const endpoint='([^']+)';/g)].map(x=>x[1]),[url.replace('Moabom.user.js','Moabom.version.json')]);
+assert.deepEqual([...js.matchAll(/const endpoint='([^']+)';/g)].map(x=>x[1]),[url.replace('Moabom.user.js','Moabom.update.json')]);
 assert.ok(read('README.md').includes('('+url+')'));
+const updateInfo=JSON.parse(read('Moabom.update.json'));
+assert.deepEqual(updateInfo,{schema:2,version:manager,summary:updateInfo.summary});
+assert(Buffer.byteLength(read('Moabom.update.json'))<=2048);
+const summaryOf=Function(js.slice(js.indexOf('    function summaryOf(data)'),js.indexOf('    async function query(){',js.indexOf('    function summaryOf(data)')))+';return summaryOf')();
+assert(summaryOf(updateInfo)&&summaryOf(updateInfo)===updateInfo.summary);
+assert(!summaryOf({summary:'<a>bad</a>'})&&!summaryOf({summary:'x'.repeat(97)}));
+assert(!js.includes('releaseIntro')&&!js.includes('homeSummary')&&!js.includes("put('seen',true)"));
+
 for(const key of ['CrackHistory.library','crackHistory.preferences.v1','crackHistory.titles.v1.','crackHistory.cast.v1.'])assert.ok(js.includes(key));
 const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,AuthorEvidence,BookList,reconnect,tryWindow,checkpoint,savedCounts,DiaryTypeset,DiaryV5Bridge,DiarySplit,diaryReading}')();
 const record={state:'active',request:{number:1},method:'대화 경로',response:{number:2},
@@ -1559,14 +1567,14 @@ async function checkArchive(){
  assert(unit.includes('target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"')&&!unit.includes('post.disabled'));
  const run=(store,source=unit)=>Function('release','window','trial','storageKey','localStorage','GM_listValues','GM_getValue','GM_setValue',
    'const lifetime=new AbortController();'+source.replace('return {version,init,home','return {issues,comment,due,catalog,recent,clearErrors,version,init,home')+';return Support')(
-   {version,candidate:'RC3',build:'T11'},{addEventListener(){}},false,'old',{getItem:()=>null},()=>[...store.keys()],(k,d)=>store.get(k)??d,(k,v)=>store.set(k,v));
+   {version,candidate:'RC3',build:'T11.1'},{addEventListener(){}},false,'old',{getItem:()=>null},()=>[...store.keys()],(k,d)=>store.get(k)??d,(k,v)=>store.set(k,v));
  const desk=run(new Map());
  assert.equal(desk.version,version);
  desk.issues.forEach((x,i)=>{
    assert(Number.isSafeInteger(x.no)&&x.no>0&&(!i||desk.issues[i-1].no>x.no));
    assert((/^\d+\.\d+\.\d+(?: RC\d+ · T\d+)?$/.test(x.target)&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)));
  });
- assert.equal(desk.comment('read',0,0,0),'[모아봄 0.9.1 RC3 · T11] MB-COL-01\n글 읽기 · 글이 빠졌어요');
+ assert.equal(desk.comment('read',0,0,0),'[모아봄 0.9.1 RC3 · T11.1] MB-COL-01\n글 읽기 · 글이 빠졌어요');
  assert.equal(new Set(desk.catalog.map(x=>x[0])).size,desk.catalog.length);
  const owner={},other={};
  for(let n=0;n<12;n++)desk.observe(owner,'MB-ERR-SAVE-01');
@@ -1576,7 +1584,7 @@ async function checkArchive(){
  desk.resolved(owner);assert.equal(desk.recent().at(-1).retry,'성공');
  assert(!desk.comment('collect',4,0,0,null,owner).includes('MB-ERR-'));
  desk.clearErrors();assert.equal(desk.recent().length,0);
- const simulated=unit.replace(/const issues=\[[\s\S]*?\];/,"const issues=[{no:3,target:'0.9.1 RC3 · T11',date:'2026-01-01'}];");
+ const simulated=unit.replace(/const issues=\[[\s\S]*?\];/,"const issues=[{no:3,target:'0.9.1 RC3 · T11.1',date:'2026-01-01'}];");
  for(const previous of ['', '{}']){
    const store=new Map(),app=run(store,simulated);
    app.init(previous);assert.equal(!!app.due(),!!previous);
@@ -1602,7 +1610,7 @@ assert(!js.includes('rotateTip')&&!js.includes('문구 멈춤')&&js.includes('if
  const view=Function('ui','B','esc',js.slice(start,end)+';return loadingView')(ui,ui.btn,ui.esc);
  assert.doesNotMatch(js,/<svg class=brand\b|#7964d5|M6 12q8 0 11 5v11/i);
  assert.equal(js.match(/data:image\/png;base64,/g).length,1);
- assert(js.includes('loadingView(p,!!s.book)')&&js.includes(':progressView())'));
+ assert(js.includes('loadingView(p)')&&js.includes(':progressView())'));
  assert(js.includes('header:has(>.collectMark){min-height:45px}')&&js.includes('header .collectMark{')&&js.includes('#app .collectStack>.collectMark{')&&!js.includes('#app .collectMark{'));
  assert(sample.header.includes(ui.logo)&&ui.logo.includes('class=collectMark'));
  for(const [phase,title] of [['auto','저장한 기록을 여는 중'],['scan','사용한 단축어를 찾고 있어요'],['wait','기록을 모으는 중']]){
@@ -1610,9 +1618,40 @@ assert(!js.includes('rotateTip')&&!js.includes('문구 멈춤')&&js.includes('if
    const html=view(phase,stored);
    assert.equal(html.split(ui.logo).length,2,phase);
    assert(html.replace(/<\/?span>/g,'').includes('<h2>'+title+'</h2>')&&html.includes('id=live role=status'));
-   assert.equal(html.includes('class=collectTips'),phase==='wait');
+   assert.equal(html.includes('class=collectTips'),phase==='wait'||phase==='scan');
    assert.equal(html.includes('data-a="halt"'),phase!=='auto');
-   assert.equal(html.includes('data-a="manual"'),!stored&&phase!=='wait');
+   assert.equal(html.includes('data-a="manual"'),false);
   }
  }
 }
+
+// Exercise live updates, not just the progress template.
+{
+ const start=js.indexOf('const phrases=['),end=js.indexOf('const name=key=>',start);
+ assert(start>0&&end>start);
+ const job=()=>({ac:new AbortController(),busy:true,d:{pages:7,uniqueRows:420}});
+ const scan=job(),run=job(),session={startup:{scan}},m={page:'scan',look:{still:true}};
+ const text={textContent:''},halt={},live={},timers=new Set();
+ const render=Function('session','ctx','run','reader','layer','find','window','setTimeout','clearTimeout',
+   js.slice(start,end)+';return reportProgress')(session,()=>m,run,{open:true},{inert:false},
+   sel=>sel.includes('halt')?halt:text,{},(fn,ms)=>{assert.equal(ms,5000);timers.add(fn);return fn},fn=>timers.delete(fn));
+ for(const phase of ['scan','lookup','wait']){
+   if(phase==='lookup')m.lookup=job();
+   if(phase==='wait')m.page='wait';
+   const active=m.page==='wait'?run:m.lookup||scan;
+   text.textContent='';
+   render(m,session,live,active);
+   assert(text.textContent&&live.textContent.includes('420')&&!halt.disabled);
+   const first=text.textContent;
+   render(m,session,live,active);
+   assert.equal(timers.size,1);
+   const tick=[...timers][0];timers.delete(tick);tick();
+   assert.notEqual(first,text.textContent);
+   active.ac.abort();render(m,session,live,active);
+   assert.equal(timers.size,0);assert(halt.disabled);
+ }
+ assert(js.includes('openManual')&&js.includes("if(a==='legacyKeys')")&&!js.includes("B('manual',"));
+ assert(js.includes('#app aside>.listHome{position:static;')&&js.includes('#app aside:has(>.listHome)>.items.scroll'));
+}
+
+

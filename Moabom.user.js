@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.9.0.11
+// @version      0.9.0.12
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -15,7 +15,7 @@
 // @grant        GM_listValues
 // @grant        GM_deleteValue
 // ==/UserScript==
-// 모아봄 0.9.1 RC3 · 시험판 · T11
+// 모아봄 0.9.1 RC3 · 시험판 · T11.1
 
 // CrackShelf 0.18.4 분리본 CrackShelf-Collector.js의
 // page11, scan(history), role9, content9를 바탕으로 작성.
@@ -33,7 +33,7 @@
   try{
 (function moabom(trial,GM_getValue,GM_setValue){
   'use strict';
-  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11'});
+  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11.1'});
   const releaseName='모아봄 '+release.version+' '+release.candidate+' · '+release.channel+' · '+release.build;
   const room = () => location.origin === 'https://crack.wrtn.ai'
     && location.pathname.match(/\/episodes\/([a-f\d]{24})(?:\/|$)/i)?.[1] || '';
@@ -13038,9 +13038,9 @@ function parse(field,known){
 
   // Installation-wide, never part of the content archive.
   const Updates=(()=>{
-    const running='0.9.0.11';
+    const running='0.9.0.12';
     const install='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.user.js';
-    const endpoint='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.version.json';
+    const endpoint='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.update.json';
     const key='moabom.updates.v1.',day=86400000,hour=3600000;
     const valid=v=>typeof v==='string'&&/^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2,3}$/.test(v);
     function compare(a,b){
@@ -13094,6 +13094,10 @@ function parse(field,known){
       if(!valid(floor)||compare(running,floor)>0)put('floor',running);
       refresh()
     }
+    function summaryOf(data){
+      const t=data?.summary;
+      return typeof t==='string'&&t.length<=96&&!/[<>\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(t)?t.trim():''
+    }
     async function query(){
       const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),5000);
       try{
@@ -13107,8 +13111,8 @@ function parse(field,known){
           text+=decoder.decode(value,{stream:true})
         }
         const data=JSON.parse(text+decoder.decode());
-        if(!data||Object.keys(data).length!==2||data.schema!==1||!valid(data.version))throw Error('format');
-        return data.version
+        if(!data||data.schema!==2||!valid(data.version)||Object.keys(data).some(k=>!['schema','version','summary'].includes(k)))throw Error('format');
+        return {version:data.version,summary:summaryOf(data)}
       }finally{clearTimeout(timer)}
     }
     function check(manual,visible){
@@ -13124,11 +13128,11 @@ function parse(field,known){
         const saved=put('attempt',now());
         if(!saved&&!manual){failed=true;return}
         try{
-          const version=await query(),latest=cache();
+          const {version,summary}=await query(),latest=cache();
           const newer=get('floor');
           if(valid(newer)&&compare(newer,running)>0)return;
           if(latest&&compare(latest.version,version)>0&&age(latest.time)<day){failed=true;return}
-          const record={version,time:now()};
+          const record={version,summary,time:now()};
           memory.set('cache',record);put('cache',record);
           failed=false;put('failed',false)
         }catch{failed=true;put('failed',true)}
@@ -13137,13 +13141,17 @@ function parse(field,known){
         .catch(()=>{failed=true}).finally(()=>{pending=null;liveCheck=null;refresh()});
       return pending
     }
-    const notice='새 버전을 알려 드리기 위해 홈에서 하루 한 번 GitHub의 공개 버전만 확인해요. 성공 후 24시간이 지나면 다시 확인해요. 대화와 기록은 보내지 않지만 접속 IP 등은 전달될 수 있어요. 자동으로 설치하지 않으며 Tampermonkey 자체 업데이트는 별도예요.';
+    const notice='<details><summary>자동 확인은 어떻게 하나요?</summary><p>모아봄 홈을 열면 하루 한 번 GitHub에서 새 버전과 바뀐 내용을 확인해요. 대화나 기록은 보내지 않아요. 접속할 때 IP 주소가 전달될 수 있어요.</p><p>여기서 끄면 홈 알림과 실행 버튼의 점이 사라져요. 직접 확인은 계속할 수 있어요. Tampermonkey 자체 업데이트 설정은 따로 유지돼요.</p></details>';
     const button=(id,t)=>'<button type="button" data-update="'+id+'">'+t+'</button>';
     const link='<a href="'+install+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">업데이트하러 가기</a>';
     const help='<details><summary>설치 주소와 도움말</summary><p>열리지 않으면 설치 주소를 복사해 Tampermonkey를 사용하는 브라우저에서 열어 주세요. 코드만 보일 수도 있어요.</p>'+
       '<input aria-label="공식 설치 주소" readonly value="'+install+'">'+button('copy','주소 복사')+'<span role="status"></span></details>';
     const guide='<small>업데이트를 마쳤다면 크랙 탭을 새로고침해 주세요.</small>';
-    const title=v=>'<strong>모아봄 새 버전이 있어요</strong><small>현재 실행 중 '+running+' → 배포 버전 '+v+'</small>';
+    function describe(target,version){
+      const saved=cache();
+      target.textContent=saved?.version===version?summaryOf(saved):'';
+      target.hidden=!target.textContent
+    }
     function bind(el,handler){
       el.onclick=async e=>{
         const id=e.target.closest('[data-update]')?.dataset.update;
@@ -13160,12 +13168,14 @@ function parse(field,known){
     function settings(el,focus){
       if(!el?.isConnected||trial)return;
       const c=cache(),v=offer(true);
-      const result=pending?'확인 중…':failed||get('failed')?'확인하지 못했어요. 연결이나 브라우저 제한을 확인하세요.':
-        !c?'확인 기록이 없어요.':age(c.time)>=day?'다시 확인해 주세요.':v?'새 버전이 있어요.':'더 높은 배포 버전이 없어요.';
-      el.innerHTML='<h3>업데이트 확인</h3><small>현재 실행 중 '+running+(c?' · 배포 버전 '+c.version+'<br>마지막 성공 '+new Date(c.time).toLocaleString('ko-KR'):'')+
-        '</small><p>'+result+'</p><small>'+notice+'</small>'+
-        button('auto','자동 확인 '+(enabled()?'끄기':'켜기'))+button('check',failed||get('failed')?'다시 확인':'업데이트 확인')+
-        (v||!c||failed||get('failed')||age(c.time)>=day?link+guide+help:'');
+      const result=pending?'확인 중…':failed||get('failed')?'지금은 확인할 수 없어요. 잠시 후 다시 시도해 주세요.':
+        !c?'아직 확인하지 않았어요.':age(c.time)>=day?'다시 확인해 주세요.':v?'새 버전이 있어요.':'최신 버전을 사용 중이에요.';
+      el.innerHTML='<h3>업데이트</h3><p>'+result+'</p><small class="updateSummary"></small>'+
+        (v?link+guide:'')+button('check',failed||get('failed')?'다시 확인':'업데이트 확인')+
+        button('auto','자동 확인 '+(enabled()?'끄기':'켜기'))+
+        '<small>사용 중인 버전 '+running+(c?'<br>마지막 확인 '+new Date(c.time).toLocaleString('ko-KR'):'')+'</small>'+notice+
+        (v||!c||failed||get('failed')||age(c.time)>=day?help:'');
+      if(v)describe(el.querySelector('.updateSummary'),v);
       if(focus)el.querySelector('[data-update='+focus+']')?.focus({preventScroll:true});
       bind(el,id=>{
         if(id==='auto'){
@@ -13174,7 +13184,6 @@ function parse(field,known){
           refresh();settings(el,id);if(!ok)el.insertAdjacentHTML('afterbegin','<p>설정을 저장하지 못했어요.</p>');return
         }
         if(pending)return;
-        put('seen',true);
         const done=check(true,()=>el.isConnected);
         settings(el,id);done.then(()=>settings(el,el.getRootNode().activeElement===el.querySelector('[data-update=check]')?'check':null))
       })
@@ -13182,21 +13191,24 @@ function parse(field,known){
     // One view owns the listeners. A replacement home can join an outstanding check.
     let dispose,resume;
     function leave(){dispose?.();dispose=resume=null}
-    function home(host,ready,preferences){
+    function home(host,ready){
       leave();
       if(trial||!host)return;
       const control=new AbortController(),{signal}=control,scroll=host.parentElement;
       const visible=()=>!signal.aborted&&host.isConnected&&ready()&&!document.hidden&&host.clientWidth>0;
-      const slot=document.createElement('div'),panel=document.createElement('div');
+      const slot=document.createElement('dialog'),panel=document.createElement('div');
       // A different tab may have recorded its attempt but not its result yet.
       // Join the same lock. check() re-reads both timestamps inside that lock.
       const checking=()=>pending||due()||navigator.locks?.request&&age(get('attempt'))<6000&&age(cache()?.time)>=day;
-      const summary=host.querySelector(':scope > small');
-      const counts=()=>[host.querySelector('.shelfTitle>span')?.textContent,host.querySelector('.shelfTitle button')?.textContent].filter(Boolean).join(' · ');
       const fingers=new Set(),keys=new Set();
       let timer,frame,busy=false,shown='',started=false,quietUntil=0;
       const listen=(el,event,fn)=>el.addEventListener(event,fn,{signal,passive:true,capture:true});
-      dispose=()=>{control.abort();clearTimeout(timer);cancelAnimationFrame(frame)};
+      function dismiss(){
+        shown='';
+        if(slot.open)slot.close();
+        slot.remove()
+      }
+      dispose=()=>{control.abort();clearTimeout(timer);cancelAnimationFrame(frame);dismiss()};
       function schedule(delay=0){
         if(signal.aborted)return;
         clearTimeout(timer);timer=setTimeout(evaluate,delay)
@@ -13216,45 +13228,41 @@ function parse(field,known){
       listen(scroll,'scroll',settle);
       listen(scroll,'wheel',settle);
       slot.className='releaseSlot';
-      slot.setAttribute('aria-live','polite');
-      slot.setAttribute('aria-atomic','true');
+      slot.setAttribute('aria-label','모아봄 업데이트');
+      slot.addEventListener('keydown',e=>{
+        if(e.key==='Escape'&&!e.isComposing){
+          e.preventDefault();e.stopPropagation();
+          if(!e.repeat)panel.querySelector('[data-update=later]')?.click()
+        }
+      });
+      slot.addEventListener('cancel',e=>{e.preventDefault();panel.querySelector('[data-update=later]')?.click()});
       const floor=get('floor');
       if(!valid(floor)||compare(running,floor)>0)put('floor',running);
       const skip=get('later');
       if(valid(skip?.version)&&compare(skip.version,running)<=0)put('later',null);
-      function reserve(){
-        if(slot.isConnected)return;
-        Support.clearBanner();
-        const info=document.createElement('div');
-        info.className='homeSummary';
-        const totals=document.createElement('strong');
-        totals.textContent=counts();info.append(totals);
-        if(summary)info.append(summary.cloneNode(true));
-        slot.append(info);
-        host.prepend(slot)
-      }
       function render(version){
-        if(shown===version)return;
+        if(shown===version&&slot.isConnected)return;
+        Support.clearBanner();
         shown=version;
-        reserve();
         panel.className='releaseCard releaseOffer';
-        panel.innerHTML='<div class="releaseLine"><div class="releaseVersion">'+title(version)+'</div>'+
-          '<div class="releaseActions">'+link+button('later','나중에')+
-          '<button type="button" data-update="more" aria-expanded="false" aria-label="설치 도움말과 주소 복사">도움</button></div></div>'+
-          '<div class="releaseMore" hidden>'+guide+help.replace('<details>','<details open>')+'</div>';
+        panel.innerHTML='<div class="releaseLine"><div class="releaseVersion"><strong>모아봄 새 버전이 있어요</strong><span></span></div>'+
+          '<div class="releaseActions">'+link+button('later','나중에')+'</div></div>';
+        describe(panel.querySelector('.releaseVersion span'),version);
         slot.replaceChildren(panel);
         bind(panel,id=>{
-          if(id==='more'){
-            const content=panel.querySelector('.releaseMore');
-            content.hidden=!content.hidden;
-            panel.querySelector('[data-update=more]').setAttribute('aria-expanded',String(!content.hidden));
-            return
+          if(id!=='later'||!visible())return;
+          if(offer()===version){
+            const record={version,time:now()};
+            if(!put('later',record))memory.set('later',record);else memory.delete('later')
           }
-          if(id!=='later'||!visible()||offer()!==version)return;
-          const record={version,time:now()};
-          if(!put('later',record))memory.set('later',record);else memory.delete('later');
-          shown='';slot.remove();refresh();schedule()
-        })
+          dismiss();refresh();schedule()
+        });
+        if(!slot.isConnected){
+          host.prepend(slot);
+          slot.tabIndex=-1;
+          slot.setAttribute('autofocus','');
+          try{slot.showModal()}catch{slot.classList.add('inlineOffer');slot.setAttribute('open','')}
+        }
       }
       function request(manual){
         started=true;busy=true;
@@ -13264,49 +13272,14 @@ function parse(field,known){
         if(!visible()||busy||keys.size||fingers.size||scroll.scrollTop>1)return;
         const wait=quietUntil-performance.now();
         if(wait>0){schedule(Math.ceil(wait));return}
-        if(introducing){expose();return}
+        if(shown&&!offer())dismiss();
         const version=offer();
         if(version){render(version);return}
         if(enabled()&&!started&&checking()){
-          reserve();request(false);return
+          request(false);return
         }
-        shown='';
-        if(panel.isConnected)slot.remove();
         Support.home(host)
       }
-      const introducing=enabled()&&get('seen')!==true;
-      let acknowledged=false;
-      function exposed(){
-        if(!visible()||!panel.isConnected||!enabled())return false;
-        const p=panel.getBoundingClientRect(),v=scroll.getBoundingClientRect();
-        if(!p.width||!p.height||p.top<Math.max(0,v.top)-1||p.bottom>Math.min(innerHeight,v.bottom)+1||p.left<0||p.right>innerWidth+1)return false;
-        const root=panel.getRootNode();
-        return [p.left+8,p.right-8].every(x=>panel.contains(root.elementFromPoint(x,p.top+p.height/2)))
-      }
-      let exposure;
-      function expose(){
-        clearTimeout(exposure);
-        if(!acknowledged&&exposed())exposure=setTimeout(()=>{
-          if(exposed())acknowledged=put('seen',true)
-        },650)
-      }
-      if(introducing){
-        panel.className='releaseIntro';
-        panel.innerHTML='<span>다음부터 GitHub에서 새 버전을 확인해요.</span>'+button('preferences','설정에서 끄기');
-        const anchor=host.querySelector('.shelfTitle');
-        host.insertBefore(panel,anchor);
-        panel.querySelector('button').onclick=()=>{if(visible())preferences()};
-        const observer=new IntersectionObserver(expose,{root:scroll,threshold:[0,1]});
-        observer.observe(panel);
-        signal.addEventListener('abort',()=>{clearTimeout(exposure);observer.disconnect()},{once:true});
-        listen(document,'visibilitychange',expose);
-        listen(scroll,'scroll',expose);
-        listen(window,'resize',expose);
-        frame=requestAnimationFrame(expose);
-        Support.home(host);
-        return
-      }
-      if(enabled()&&(checking()||offer()))reserve();
       if(pending&&liveCheck)liveCheck=visible;
       frame=requestAnimationFrame(evaluate)
     }
@@ -18485,6 +18458,10 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app .mb-hang.mb-term>.mb-value{flex:1 1 min(8em,100%);word-break:normal}
 #app .mb-hang.mb-term>.mb-lead{max-width:100%}
 #app .setup .fine small.grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Keep list navigation in normal flow even in the diary reader theme. */
+#app aside:has(>.listHome){overflow-y:auto}
+#app aside:has(>.listHome)>.items.scroll{flex:1 1 0;overflow-y:auto;min-height:min(144px,40vh)}
+#app aside>.listHome{position:static;inset:auto;transform:none;opacity:1;pointer-events:auto;height:auto;padding-block:4px calc(4px + env(safe-area-inset-bottom,0px))}
 #app .listHome{justify-content:flex-start;flex:none;display:flex;min-height:48px;padding-inline:10px}
 #app .themePair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 2px}
 #app .themePair .themeSample{padding:14px 9px;font-size:14px;background:#eeeaff;color:#39305c;text-align:left;white-space:normal;overflow-wrap:anywhere;display:block}
@@ -18687,28 +18664,16 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app.dark:is(.rcWarm,.bakedPrefs) .releaseCard{background:#403231;color:#fff4ec}
 #app .releaseCard a{background:#583ca1;color:#fff;font-weight:bold;text-decoration:none}
 #app:is(.rcWarm,.bakedPrefs) .releaseCard a{background:#804128;color:#fff}
-#app .releaseIntro{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;line-height:1.45;word-break:keep-all;margin:8px 0;color:var(--ink)}
-#app .releaseIntro button{flex:none;font:inherit;color:inherit;text-decoration:underline;min-height:44px;padding:4px;background:transparent}
-#app .releaseSlot{--rail:112px;margin-bottom:14px;min-height:var(--rail);flex:none}
-#app .homeSummary,#app .releaseOffer .releaseLine{min-height:var(--rail);display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;box-sizing:border-box;flex-direction:column;width:100%}
-#app .homeSummary{border-radius:16px;background:var(--soft);color:var(--ink);font-size:14px;text-align:center}
-#app .homeSummary small{color:inherit}
-#app .rcHome:has(.homeSummary)>small,#app .mailNotice+.releaseSlot:has(.homeSummary){display:none}
-#app .rcHome:has(.mailNotice)>small{display:block}
-#app .releaseCard.releaseOffer{display:block;padding:0;margin:0}
-#app .releaseVersion{display:flex;flex-direction:column;min-width:0;text-align:center;font-size:15px;line-height:1.4}
-#app .releaseVersion small{font-size:12px;line-height:1.45}
-#app .releaseActions{display:flex;gap:8px;justify-content:center;align-items:center}
-#app .releaseActions :is(button,a){padding:6px 9px;min-width:44px;font-size:14px;letter-spacing:-.03em}
-#app .releaseMore{padding:8px 16px 16px}
-#app .releaseMore[hidden]{display:none}
-@container(min-width:660px){
- #app .releaseSlot{--rail:74px}
- #app .releaseOffer .releaseLine{flex-direction:row;justify-content:space-between;padding:10px 16px}
- #app .releaseVersion{text-align:left}
- #app .releaseVersion small{font-size:14px}
- #app .releaseActions :is(button,a){padding:8px 12px}
-}
+#app dialog.releaseSlot{position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:18px;box-shadow:0 8px 32px #0003;background:transparent;width:min(360px,calc(100% - 32px));max-height:85dvh;overflow:auto;font:inherit}
+#app dialog.releaseSlot::backdrop{background:#1d173b52}
+#app dialog.releaseSlot.inlineOffer{position:static;margin:0 auto 12px}
+#app .releaseCard.releaseOffer{display:block;padding:20px 16px;margin:0}
+#app .releaseVersion{display:grid;gap:8px;font-size:16px;line-height:1.55;word-break:keep-all}
+#app .releaseVersion span{font-size:14px}
+#app .releaseActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+#app .releaseActions :is(button,a){min-width:44px;font-size:14px;flex:auto}
+#app .releaseActions button{background:transparent;border:0}
+#app .releaseCard .updateSummary:empty{display:none}
 #app .releaseCard input{width:100%;user-select:text}
 #app .releaseCard summary{cursor:pointer;min-height:44px;padding-block:10px}
 #app .releaseCard :focus-visible{outline:3px solid currentColor;outline-offset:-5px}
@@ -19764,14 +19729,12 @@ const phrases=[
   "같은 인물의 여러 이름을 하나로 묶을 수 있어요."
 ];
       const progressNumber=n=>n.toLocaleString('ko-KR');
-      function loadingView(phase,hasBook){
+      function loadingView(phase){
         const collecting=phase==='wait',scan=phase==='scan';
         const title=collecting?['기록을','모으는 중']:scan?['사용한 단축어를','찾고 있어요']:['저장한 기록을','여는 중'];
         const status=phase==='auto'?'저장된 글을 준비하고 있어요.':'메시지 확인 중…';
-        const controls=collecting?B('halt','수집 중단'):
-          (scan?B('halt','중단'):'')+(hasBook?'':B('manual','일기 직접 설정','book'));
-        // Reserve the same visual space without generating tips for other phases.
-        const note=collecting?'<div class=collectTips>'+
+        const controls=collecting?B('halt','수집 중단'):scan?B('halt','탐색 중단'):'';
+        const note=collecting||scan?'<div class=collectTips>'+
           phrases.map(text=>'<span aria-hidden=true>'+esc(text)+'</span>').join('')+
           '<span class=shown></span></div>':'';
         return '<div class="collectArea scroll"><div class=collectStack>'+ui.logo+'<h2>'+title[0]+' <span>'+title[1]+'</span></h2>'+
@@ -19787,8 +19750,9 @@ const phrases=[
         tips=null
       }
       function syncTips(m,job){
+        const current=()=>session&&ctx()===m&&(m.page==='scan'?(m.lookup||session.startup?.scan):m.page==='wait'?run:null)===job;
         const target=find('.collectTips .shown');
-        if(!target||!job||!reader.open||layer.inert||job.ac.signal.aborted||!job.busy&&!session.savingBook)return stopTips();
+        if(!target||!job||!current()||!reader.open||layer.inert||job.ac.signal.aborted||!job.busy&&!session.savingBook)return stopTips();
         if(tips?.job===job){tips.sync();return}
         stopTips();
         const motion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -19808,7 +19772,7 @@ const phrases=[
         t.sync=()=>{
           if(tips!==t)return;
           const text=find('.collectTips .shown');
-          if(!text||!reader.open||layer.inert||job.ac.signal.aborted||job!==run||!job.busy&&!session.savingBook)return stopTips();
+          if(!text||!reader.open||layer.inert||job.ac.signal.aborted||!current()||!job.busy&&!session.savingBook)return stopTips();
           const still=m.look.still||motion?.matches;
           if(text.textContent!==t.value){
             const changed=!!text.textContent;
@@ -19835,7 +19799,7 @@ const phrases=[
           stopping?'중단 요청 중…':s.savingBook?'메시지 '+count+'개 확인 · 저장 중':
           active?.d.complete&&!active.busy?'메시지 '+count+'개 확인 · 응답 연결 중':active?.d.pages?'메시지 확인 중 · 지금까지 '+count+'개 확인':'메시지 확인 중…';
         if(el.textContent!==next)el.textContent=next;
-        if(m.page==='wait')syncTips(m,active)
+        if(m.page==='wait'||m.page==='scan')syncTips(m,active)
       }
       const name=key=>key==='added'?(ctx().resultLabel||'이번에 추가된 글'):key==='fresh'?'안 읽은 글':key==='favorites'?'즐겨찾기':key==='all'?'전체 기록':defs().find(t=>t.id===key)?.label||'모음집';
       function header(m){
@@ -20603,12 +20567,12 @@ const phrases=[
         pauseWork();
         if(m.page==='audit'&&!unlocked)m.page='list';
         const p=m.page;
-        if(p!=='wait')stopTips();
+        if(p!=='wait'&&p!=='scan')stopTips();
         appearance.load(m);
         const progressView=()=>p==='scan'&&!m.lookup&&!s.startup?.scan&&!s.loading?
           '<div class="progress rcFirst"><div class=stillLife>'+['letter','diary','phone'].map(id=>artOf(Folio.types.find(t=>t.id===id))).join('')+'</div><h2>지나간 답변들,<br>다시 펼쳐 볼까요?</h2><p>이 방에서 쓴 단축어를 찾고, 다시 읽고 싶은 답변을 골라요. 원래 대화는 그대로 있고 고른 글은 이 브라우저에 저장돼요.</p>'+
           B('refresh','이 방에서 기록 찾기','refresh','primary')+B('restore','백업 불러오기','box')+'</div>':
-          loadingView(p,!!s.book);
+          loadingView(p);
         const html=({home,organize,audit,setup,preview,manage,edit,list:libraryPage})[p]?.(m)||
           (p==='fail'?'<div class=progress><h2>'+(m.stopped?'찾기를 멈췄어요':m.lookupFailed?'조회 미완료':run?.accountMismatch?'계정 확인 필요':run?.d.storage==='failed'?'저장 실패':run?.d.storage==='withheld'?'저장 보류':s.loaded?'대화 조회 중단':'보관함 열기 실패')+'</h2><p>'+esc(m.error||s.error||'기록을 확인하지 못했어요.')+'</p>'+
             (!m.lookupFailed&&!m.stopped&&run?.d.storage==='failed'&&!run.accountMismatch&&eligible(run)&&!s.stale?B('retrySave','저장 다시 시도'):'')+
@@ -20635,11 +20599,6 @@ const phrases=[
           scroll.scrollTop=m.homeY||0;
           const host=find('.home');
           const live=()=>reader.open&&st?.multi===m&&m.page==='home'&&!st.settings&&!st.pick&&!layer.inert&&!run?.busy&&!tree.querySelector('#storageNote')&&session===s&&room()===s.id;
-          const preferences=()=>{
-            st.directSettings=true;st.settings=true;st.sub=6;draw();
-            const toggle=app.querySelector('#releaseInfo [data-update=auto]');
-            toggle?.focus({preventScroll:true});toggle?.scrollIntoView({block:'center'})
-          };
           const alert=m.error||s.error;
           if(s.collectionResult)Support.clearBanner();
           else{
@@ -20657,9 +20616,9 @@ const phrases=[
                 if(!host.isConnected||!reader.open||st?.multi!==m||session!==s)return;
                 m.dismissedError=s.error;m.error='';s.restoreReceipt='';
                 for(const notice of notices)notice.remove();
-                ok.remove();Updates.home(host,live,preferences)
+                ok.remove();Updates.home(host,live)
               }
-            }else Updates.home(host,live,preferences)
+            }else Updates.home(host,live)
           }
           scroll.onscroll=()=>{if(scroll.isConnected)m.homeY=scroll.scrollTop}
         }
@@ -21059,7 +21018,6 @@ const phrases=[
         if(k==='typed'){st.settings=true;st.sub=8;st.directSettings=true;return draw()}
 
 
-        if(k==='manual'&&!s.book&&!run){m.manualOrigin=m.page;st.skip=false;fillFirst(s);return go('diary')}
         if(k==='halt'){(m.page==='scan'?m.lookup||s.startup?.scan:run)?.ac.abort();stopTips();progress();return}
         if(k==='restore'&&!run&&s.startup?.scan?.busy)s.startup.scan.ac.abort();
         if(k==='prefs'||k==='restore'){
@@ -21640,7 +21598,7 @@ const phrases=[
       (trigger?.getClientRects().length?trigger:get('[data-a=more]')||get('article'))?.focus({preventScroll:true});st.focus=null;
     }
     function intro(){
-      return '<div class=scroll><div class=intro><div class=row><small class=grow>모아봄 · 시작하기</small>'+B('skip','안내 건너뛰기')+'</div><h2>'+(st.fresh?'모아봄에 오신 걸 환영해요':'이 방의 일기를 모아 볼까요?')+'</h2><p>일기를 요청할 때 쓴 단축어를 골라 주세요. 여러 개 골라도 돼요.</p>'+
+      return '<div class=scroll><div class=intro><div class=row><small class=grow>'+(trial?'모아봄 · 시작하기':'설정 · 일기 단축어')+'</small>'+B('skip',trial?'안내 건너뛰기':'돌아가기')+'</div><h2>일기 단축어 직접 입력</h2><p>일기를 요청할 때 쓴 단축어를 골라 주세요. 여러 개 골라도 돼요.</p>'+
         '<div id=scan class=hint role=status></div>'+(!session.startup?.scan?B('trialScan','대화 수집 및 단축어 탐색','refresh'):'')+B('haltScan','탐색 중단')+
         '<div id=suggest></div><details id=others><summary>다른 단축어 보기</summary><div></div></details><label>목록에 없다면 직접 입력하세요<textarea id=manual rows=2 placeholder="/일기처럼 한 줄에 하나씩"></textarea></label>'+
         '<p id=checkKeys></p>'+B('collect','이 방에서 일기 찾기','','primary')+(trial?'':B('menu4','백업 파일에서 시작하기','box','option'))+
@@ -22008,7 +21966,7 @@ const phrases=[
       const scopes=['common','local'].flatMap((id,i)=>commands(btn(id).value).map(name=>({name,local:!!i})));
       const line=(name,on,local,can,desc,i,attr)=>'<div class=keyRow><label><input type=checkbox '+attr+'="'+i+'" '+(on?'checked':'')+'><span>'+esc(name)+'<small>'+esc(desc)+'</small></span></label>'+
         (can?'<select aria-label="'+esc(name)+' 적용 범위">'+scopeOptions(local)+'</select>':'<small>이 방에만 적용</small>')+'</div>';
-      return (session.book?'<h3>일기 단축어</h3><p>체크한 단축어로 일기를 모아요. 해제하면 목록에서 일기가 숨겨질 수 있지만 보관한 원문은 남아요. 저장 후 오래된 대화까지 다시 찾으면 이전 답변도 확인해요.</p><p>지금은 이 방의 대화만 확인해요. 다른 방에도 적용하면 같은 단축어를 모으는 설정이 공유돼요.</p>'+
+      return (session.book?'<h3>일기 단축어</h3><p>체크한 단축어로 일기를 모아요. 해제하면 목록에서 일기가 숨겨질 수 있지만 보관한 원문은 남아요. 저장 후 빠진 글 찾기에서 이전 대화까지 확인할 수 있어요.</p><p>지금은 이 방의 대화만 확인해요. 다른 방에도 적용하면 같은 단축어를 모으는 설정이 공유돼요.</p>'+
         (unknown?'<div class=missingRules><b>이름을 확인할 수 없는 이전 설정 '+unknown+'개</b><p>이번 대화에서 찾지 못했어요. 기존 설정은 유지돼요.</p><small>다른 방에도 적용 '+missing[0]+'개 · 이 방에만 적용 '+missing[1]+'개</small>'+B('findOlder','이전 대화까지 확인','refresh')+'</div>':'')+
         (choices.length?choices.map((y,i)=>{
           const other=y.pref?.on&&y.pref.target!=='diary';
@@ -22038,7 +21996,7 @@ const phrases=[
       if(!window.confirm('고유 단축어 '+patch.length+'개를 변경할까요? 공통으로 바꾸면 이 방의 예외를 해제해요. 이미 모은 글은 옮기지 않아요.'))return;
       try{await Folio.update(s,(f,g)=>{Folio.configureRules(f,g,patch,st.keyLabels)},false,true)}
       catch{return toast('저장하지 못했어요. 다시 열어 확인하세요.')}
-      if(st?.s===s){draw();toast('일기 설정을 저장했어요. 이전 답변은 오래된 대화까지 다시 찾기를 눌러 확인하세요.')}
+      if(st?.s===s){draw();toast('일기 설정을 저장했어요. 빠진 글 찾기에서 이전 대화까지 확인할 수 있어요.')}
     }
     function settingsIndex(){
       const m=st.multi,f=session.book?.folio;
@@ -22071,12 +22029,12 @@ const phrases=[
         (session.book?option('findOlder','이전 대화까지 확인','refresh')+'<p>이 방의 이전 대화까지 조회하고 기존 설정에 맞는 글을 저장해요.</p>':'')+
         option('folioSetup','모을 기록 변경','set');
       if(i===8)html=diaryOptions();
-      if(i===3)html=option('recordBin','제외한 일기 · '+st.hiddenRows.length+'편','list')+(!trial&&session.book?option('hiddenAll','숨긴 글','list'):'')+'<h3>일기 목록 '+st.rows.length+'편</h3><p>'+esc(session.book?'마지막 수집 '+new Date(session.book.completedAt).toLocaleString('ko-KR'):'아직 수집하지 않았습니다.')+'</p>'+option('findOlder','이전 대화까지 확인','refresh')+option('guide','수집 안내 다시 보기','book')+recordIssues();
+      if(i===3)html='<p>이 화면에서는 일기의 작성자와 연결 상태를 확인해요. 모든 유형의 숨긴 글은 설정 → 보관에서 확인할 수 있어요.</p>'+option('recordBin','제외한 일기 · '+st.hiddenRows.length+'편','list')+(!trial&&session.book?option('hiddenAll','숨긴 글','list'):'')+'<h3>일기 목록 '+st.rows.length+'편</h3><p>'+esc(session.book?'마지막 수집 '+new Date(session.book.completedAt).toLocaleString('ko-KR'):'아직 수집하지 않았습니다.')+'</p>'+option('findOlder','이전 대화까지 확인','refresh')+option('guide','수집 안내 다시 보기','book')+recordIssues();
       if(i===5&&unlocked)html='<p>수집과 저장 상태를 확인할 수 있습니다. 상세 진단에는 단축어와 인물 후보가 포함됩니다. 진단 자료는 공개 댓글에 붙이지 마세요.</p>'+option('simple','진단 복사','info')+option('detail','상세 진단 복사','list')+option('file','진단 JSON 저장','box')+'<p role=status id=result></p>';
       if(i===5&&!trial)html=option('problemHelp','문제 알리기','info')+option('errorHistory','최근 오류 · 오류 기록 지우기','list')+'<p>이 브라우저에 저장되며 기기를 옮길 때 백업이 필요해요.</p>'+option('guide','기록 모으는 방법','book')+
-        option('resetLaunch','실행 버튼 위치 되돌리기','refresh')+option('menu4','이전 설정 가져오기 · 백업 및 복원','box')+option('menu3','기록 확인 및 연결 검토','list')+
+        option('resetLaunch','실행 버튼 위치 되돌리기','refresh')+option('menu4','이전 설정 가져오기 · 백업 및 복원','box')+option('menu3','일기 목록과 연결 확인','list')+
         (unlocked?'<details><summary>개발자용 고급 진단</summary><p>개발자가 원인을 분석할 때만 사용하세요. 일반 제보에는 필요하지 않아요. 기본 진단에는 수집 상태와 통계가, 상세 진단에는 응답별 분석과 인물 이름이 포함될 수 있어요. JSON은 선택하면 원문과 개인 제목도 포함해요.</p>'+html+'</details>':'');
-      if(i===6)html='<h3>모아봄 · Moabom</h3><p>이 방에서 사용한 단축어의 기록을 모아 읽는 개인용 프로그램입니다. 크랙의 공식 제품이 아닙니다.</p>'+B('version',releaseName,'info','versionInfo')+(!trial?'<div class="releaseCard" id="releaseInfo"></div>':'')+(unlocked?devActions():'');
+      if(i===6)html='<h3>모아봄 · Moabom</h3><p>크랙 대화에서 원하는 답변을 골라 모음집에 보관하고 다시 읽는 개인용 프로그램입니다. 크랙의 공식 제품이 아닙니다.</p>'+B('version',releaseName,'info','versionInfo')+(!trial?'<div class="releaseCard" id="releaseInfo"></div>':'')+(unlocked?devActions():'');
       const outer=!trial&&st.multi.page!=='diary';
       const destination=(st.settingsFrom||'이전 화면')+'으로 돌아가기';
       const direct=outer&&(i<0||st.directSettings);
@@ -23095,7 +23053,7 @@ function cancelNames(){
         case 'nameCancel':return returnNames();
         case 'useNames':return useNames();
         case 'migrate':return btn('transferOpen').click();
-        case 'guide':return overlay(panel('기록 모으기','<p>홈 → 모을 기록 변경에서 답변을 보고 단축어를 선택하세요. 다른 단축어 보기에서는 원하는 답변 한 편만 담을 수도 있어요.</p><p>새 글은 새 기록 확인, 더 오래된 대화는 이전 대화까지 확인를 누르세요. 자동으로 찾지 못한 일기만 직접 입력하세요.</p><p>숨긴 글은 홈 → 숨긴 글에서 다시 표시할 수 있어요.</p>'));
+        case 'guide':return overlay(panel('기록 모으기','<p>처음에는 이 방에서 기록 찾기를 눌러요. 대화 진행용 단축어도 보일 수 있으니 다시 읽을 답변만 고르세요.</p><p>계속 모으려면 모을 기록 변경에서 담을 곳과 적용 범위를 정하세요. 한 번만 담으려면 빠진 글 찾기에서 답변 직접 골라 담기를 선택하세요.</p><p>새 글은 새 기록 확인, 더 오래된 대화는 설정 → 모으기 → 빠진 글 찾기에서 이전 대화까지 확인하세요.</p><p>숨긴 글은 설정 → 보관 → 숨긴 글에서 다시 표시할 수 있어요.</p>'));
         case 'simple':case 'detail':case 'file':return diagnostic(a);
         case 'download':{
           const raw=get('#rawFile').checked;dismiss();
