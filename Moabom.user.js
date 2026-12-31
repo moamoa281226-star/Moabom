@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.9.0.14
+// @version      0.9.0.15
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -15,7 +15,7 @@
 // @grant        GM_listValues
 // @grant        GM_deleteValue
 // ==/UserScript==
-// 모아봄 0.9.1 RC3 · 시험판 · T11.3
+// 모아봄 0.9.1 RC3 · 시험판 · T12
 
 // CrackShelf 0.18.4 분리본 CrackShelf-Collector.js의
 // page11, scan(history), role9, content9를 바탕으로 작성.
@@ -33,7 +33,7 @@
   try{
 (function moabom(trial,GM_getValue,GM_setValue){
   'use strict';
-  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11.3'});
+  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T12'});
   const releaseName='모아봄 '+release.version+' '+release.candidate+' · '+release.channel+' · '+release.build;
   const room = () => location.origin === 'https://crack.wrtn.ai'
     && location.pathname.match(/\/episodes\/([a-f\d]{24})(?:\/|$)/i)?.[1] || '';
@@ -13038,7 +13038,7 @@ function parse(field,known){
 
   // Installation-wide, never part of the content archive.
   const Updates=(()=>{
-    const running='0.9.0.14';
+    const running='0.9.0.15';
     const install='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.user.js';
     const endpoint='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.update.json';
     const key='moabom.updates.v1.',day=86400000,hour=3600000;
@@ -13093,11 +13093,31 @@ function parse(field,known){
       return [get('later'),memory.get('later')].filter(x=>valid(x?.version)&&age(x.time)<day).sort((a,b)=>b.time-a.time)[0]
     }
     // The launcher only consumes the same snapshot as the home. Never poll the network here.
-    let badge,expiry;
+    // An installation link is a handoff, not proof of installation.
+    // Never write the handoff to the shared store or use it to suppress the badge.
+    let badge,expiry,flight,info;
+    function newerRuntime(){
+      const f=get('floor');return valid(f)&&compare(f,running)>0
+    }
+    function syncInfo(){
+      if(!info?.isConnected){info=null;return}
+      if(info.dataset.state!==infoState())settings(info)
+    }
+    function infoState(){
+      return JSON.stringify([enabled(),offer(true),newerRuntime(),!!pending,cache()?.time])
+    }
+    function departing(version,after){
+      if(!version||offer(true)!==version)return;
+      flight=version;
+      // Leave the anchor in place until the browser has handled the original click.
+      if(after)setTimeout(after,0)
+    }
     function refresh(){
       clearTimeout(expiry);
       const version=offer();
       badge?.(!!version);
+      if(flight&&flight!==offer(true))flight=null;
+      syncInfo();
       const wait=Math.min(...[cache(),deferred()].map(x=>day-age(x?.time)).filter(x=>x>0));
       if(Number.isFinite(wait))expiry=setTimeout(()=>{refresh();resume?.()},wait+1)
     }
@@ -13159,7 +13179,7 @@ function parse(field,known){
     const link='<a href="'+install+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">업데이트하러 가기</a>';
     const help='<details><summary>설치 주소와 도움말</summary><p>열리지 않으면 설치 주소를 복사해 Tampermonkey를 사용하는 브라우저에서 열어 주세요. 코드만 보일 수도 있어요.</p>'+
       '<input aria-label="공식 설치 주소" readonly value="'+install+'">'+button('copy','주소 복사')+'<span role="status"></span></details>';
-    const guide='<small>업데이트를 마쳤다면 크랙 탭을 새로고침해 주세요.</small>';
+
     function describe(target,version){
       const saved=cache();
       target.textContent=saved?.version===version?summaryOf(saved):'';
@@ -13173,6 +13193,7 @@ function parse(field,known){
           const field=el.querySelector('input'),msg=el.querySelector('[role=status]');
           try{await navigator.clipboard.writeText(install);msg.textContent='주소를 복사했어요.'}
           catch{field.focus();field.select();msg.textContent='선택된 주소를 직접 복사해 주세요.'}
+          if(msg.isConnected)msg.scrollIntoView({block:'nearest'})
           return
         }
         handler(id)
@@ -13181,14 +13202,16 @@ function parse(field,known){
     function settings(el,focus){
       if(!el?.isConnected||trial)return;
       const c=cache(),v=offer(true);
-      const result=pending?'확인 중…':failed||get('failed')?'지금은 확인할 수 없어요. 잠시 후 다시 시도해 주세요.':
+      info=el;el.dataset.state=infoState();
+      const result=newerRuntime()?'이 탭에서는 이전 버전을 사용 중이에요.':pending?'확인 중…':failed||get('failed')?'지금은 확인할 수 없어요. 잠시 후 다시 시도해 주세요.':
         !c?'아직 확인하지 않았어요.':age(c.time)>=day?'다시 확인해 주세요.':v?'새 버전이 있어요.':'최신 버전을 사용 중이에요.';
-      el.innerHTML='<h3>업데이트</h3><p>'+result+'</p><small class="updateSummary"></small>'+
-        (v?link+guide:'')+button('check',failed||get('failed')?'다시 확인':'업데이트 확인')+
-        button('auto','자동 확인 '+(enabled()?'끄기':'켜기'))+
-        '<small>사용 중인 버전 '+running+(c?'<br>마지막 확인 '+new Date(c.time).toLocaleString('ko-KR'):'')+ '</small>'+
+      el.innerHTML='<h3>업데이트</h3><p>'+result+'</p><div class="updateControls">'+
+        (v?link:'')+button('check',failed||get('failed')?'다시 확인':'업데이트 확인')+
+        button('auto','자동 확인 '+(enabled()?'끄기':'켜기'))+'</div>'+
+        (c?'<small>마지막 확인 '+new Date(c.time).toLocaleString('ko-KR')+'</small>':'')+
         (v||!c||failed||get('failed')||age(c.time)>=day?help:'');
-      if(v)describe(el.querySelector('.updateSummary'),v);
+      if(v)el.querySelector('a').onclick=()=>departing(v);
+      if(pending)pending.then(syncInfo);
       if(focus)el.querySelector('[data-update='+focus+']')?.focus({preventScroll:true});
       bind(el,id=>{
         if(id==='auto'){
@@ -13204,7 +13227,7 @@ function parse(field,known){
     // One view owns the listeners. A replacement home can join an outstanding check.
     let dispose,resume;
     function leave(){dispose?.();dispose=resume=null}
-    function home(host,ready){
+    function home(host,ready,blocked){
       leave();
       if(trial||!host)return;
       const control=new AbortController(),{signal}=control,scroll=host.parentElement;
@@ -13261,6 +13284,10 @@ function parse(field,known){
         panel.innerHTML='<div class="releaseLine"><div class="releaseVersion"><strong>모아봄 새 버전이 있어요</strong><span></span></div>'+
           '<div class="releaseActions">'+link+button('later','나중에')+'</div></div>';
         describe(panel.querySelector('.releaseVersion span'),version);
+        panel.querySelector('a').onclick=()=>departing(version,()=>{
+          if(signal.aborted)return;
+          dismiss();schedule()
+        });
         slot.replaceChildren(panel);
         bind(panel,id=>{
           if(id!=='later'||!visible())return;
@@ -13282,11 +13309,17 @@ function parse(field,known){
         check(manual,visible).then(()=>{busy=false;schedule()})
       }
       function evaluate(){
-        if(!visible()||busy||keys.size||fingers.size||scroll.scrollTop>1)return;
+        if(!visible())return;
+        if(blocked?.()){
+          if(shown)dismiss();
+          return
+        }
+        if(shown&&offer()!==shown)dismiss();
+        if(busy||keys.size||fingers.size||scroll.scrollTop>1)return;
         const wait=quietUntil-performance.now();
         if(wait>0){schedule(Math.ceil(wait));return}
-        if(shown&&!offer())dismiss();
         const version=offer();
+        if(version&&flight===version){dismiss();return}
         if(version){render(version);return}
         if(enabled()&&!started&&checking()){
           request(false);return
@@ -13296,7 +13329,7 @@ function parse(field,known){
       if(pending&&liveCheck)liveCheck=visible;
       frame=requestAnimationFrame(evaluate)
     }
-    return {home,settings,leave,watch,refresh,visit,recheck:()=>resume?.()}
+    return {running,home,settings,leave,watch,refresh,visit,recheck:()=>resume?.()}
   })();
 
   // Editorial desk. The only release-specific content lives here, newest first.
@@ -13308,7 +13341,7 @@ function parse(field,known){
       intro:'작은 화면에서도 그림과 대사를 함께 읽기 쉬워졌어요.',
       notes:[
         ['그림의 모양을 지켜요','눈과 귀를 여러 줄로 그린 문자 그림도 한 덩어리로 보여 줘요. 옆 글이 길면 그림 아래에서 이어 읽을 수 있어요.'],
-        ['읽던 곳에서 알려 주세요','글의 ⋯ 메뉴에서 문제 알리기를 누르고 증상 하나를 고르면 댓글 초안이 생겨요. 글이 열리지 않으면 설정에서 사용법과 문제 해결을 열어 주세요.'],
+        ['읽던 곳에서 알려 주세요','글의 ⋯ 메뉴에서 문제 알리기를 누르고 증상 하나를 고르면 댓글 초안이 생겨요. 글이 열리지 않으면 설정 → 도움 → 사용법과 문제 해결 → 문제 알리기를 열어 주세요.'],
         ['복사한 다음 직접 남겨요','제보 게시글을 열고 카페에서 비공개 댓글을 직접 선택해 주세요. 첫 제보에는 본문이나 캡처가 없어도 괜찮아요.']
       ],
       notice:'소식지는 설정 → 도움에서 언제든지 다시 볼 수 있어요.'
@@ -13338,7 +13371,7 @@ function parse(field,known){
     const mailIcon='<svg class="mailIcon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 5h18v14H3zM3 6l9 7 9-7"/></svg>';
     const devices=['','모름','Windows PC','Mac','Android','iPhone','iPad','기타'],repeat=['','한 번 있었어요','여러 번 있었어요','매번 그래요'];
     const browsers=['','모름','Chrome','Edge','Firefox','Safari','삼성 인터넷','기타'];
-    const places=['','모름','홈','글 모으기','단축어 선택','목록','글 읽기','검색','보기 설정','일기 속 이름','백업·복원','설정','소식지','기타'];
+    const places=['','모름','홈','글 모으기','단축어 선택','목록','글 읽기','검색','보기 설정','인물 관리','백업·복원','설정','소식지','기타'];
     const logKey='moabom.recentErrors.v1',hour=()=>Math.floor(Date.now()/3600000);
     let log=[],volatile=false;
     let events=new WeakMap();
@@ -13397,7 +13430,7 @@ function parse(field,known){
       const [code,label]=symptoms[index],facts=[devices[device],browsers[browser]];
       if(code==='MB-READ-01')facts.push(...(layout||[]));
       const error=currentError(owner);
-      const lines=['[모아봄 '+version+' '+release.candidate+' · '+release.build+'] '+code,
+      const lines=['[모아봄 '+Updates.running+'] '+code,
         ((from==='help'&&places[place])||screens[from]||screens.help)+' · '+label];
       if(error)lines.push('관측 '+error.code+' · '+error.stage+' · 재시도 '+error.retry);
       else if(from==='collect'||from==='archive')lines.push('관측 오류 미확인');
@@ -13612,7 +13645,7 @@ function parse(field,known){
       function newsletter(i=0){
         issue=i;
         const item=issues[i];
-        const published=item.target+'　·　'+item.date;
+        const published=item.date;
         view('모아봄 소식지',
           '<div class=cover><strong>제'+item.no+'호　·　'+published+'</strong><h2></h2><p></p></div><div class=story></div><p class=call></p>'+
           button('reportFromNews','문제 알리기','primary wide')+
@@ -15733,6 +15766,7 @@ function side(i,c){if(!active)return '';let test=a=>a.i===i&&a.p<c.e&&c.p<a.e;re
   page.addEventListener('keydown',e=>{if(e.key===' ' && e.target===page) e.stopPropagation();});
   function savedStatus() {
     const s=session,b=s.book;
+    if(!s.writing&&!s.savingBook)Updates.recheck();
     btn('library').textContent='저장 일기 '+s.visible.length;
     btn('start').textContent=b?'전체 갱신':run?'다시 수집':'수집 시작';
     btn('start').disabled=!!run?.busy || s.loading || !!s.writing;
@@ -17516,7 +17550,7 @@ input[type=search]::-webkit-search-cancel-button{display:none}
     css.textContent+='.collectionNav{display:flex;flex:none;align-items:center;gap:8px;padding:0 12px;background:var(--paper);border-bottom:1px solid #9993}.collectionNav button{min-height:44px;padding:0 9px;font-size:14px}@container(max-width:560px){button{min-height:44px}}.collectionNav button:last-child{margin-left:auto}@container(max-width:380px){.collectionNav{gap:2px;padding:0 3px;flex-wrap:wrap}.collectionNav button{min-width:44px;padding:0 4px}}';
 
     const get=sel=>app.querySelector(sel),normal=()=>reader.classList.contains('normal');
-    const names=['보기 설정','일기 속 이름','빠진 글 찾기','기록 관리','백업 저장 · 불러오기','문제 해결','프로그램 정보','이름 후보 확인'];
+    const names=['보기 설정','인물 관리','빠진 글 찾기','일기 목록과 연결 확인','백업 및 복원','사용법과 문제 해결','프로그램 정보','이름 후보 확인'];
     const option=(key,text,icon='')=>B(key,text,icon,'option');
     const small=()=> (app.clientWidth||reader.clientWidth||window.innerWidth)<=800;
     let st,queued=false,timer,taps=0,unlocked=false,watch,toastTimer;
@@ -18689,7 +18723,8 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app .releaseCard :is(small,strong,details,h3,p){display:block;width:100%;color:inherit;min-width:0}
 #app .releaseCard :is(a,button,input){display:inline-flex;align-items:center;justify-content:center;color:inherit;background:var(--bg);min-height:44px;padding:8px 12px;border:1px solid currentColor;border-radius:12px;font-size:14px;max-width:100%}
 #app.rcWarm .releaseCard,#app.bakedPrefs .releaseCard{background:#fff0dd;color:#493225}
-#app.dark:is(.rcWarm,.bakedPrefs) .releaseCard{background:#403231;color:#fff4ec}
+#app:is(.night,.dark) .releaseCard{background:var(--card);color:var(--ink)}
+#app:is(.night,.dark):is(.rcWarm,.bakedPrefs) .releaseCard{background:#403231;color:#fff4ec}
 #app .releaseCard a{background:#583ca1;color:#fff;font-weight:bold;text-decoration:none}
 #app:is(.rcWarm,.bakedPrefs) .releaseCard a{background:#804128;color:#fff}
 #app dialog.releaseSlot{position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:18px;box-shadow:0 8px 32px #0003;background:transparent;width:min(360px,calc(100% - 32px));max-height:85dvh;overflow:auto;font:inherit}
@@ -18701,9 +18736,24 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app .releaseActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 #app .releaseActions :is(button,a){min-width:44px;font-size:14px;flex:auto}
 #app .releaseActions button{background:transparent;border:0}
-#app .releaseCard .updateSummary:empty{display:none}
+#app #releaseInfo .updateControls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:8px;width:100%}
+#app #releaseInfo .updateControls a{grid-column:1/-1}
+#app #releaseInfo .updateControls :is(a,button){width:100%;padding-inline:4px;white-space:nowrap}
+#app #releaseInfo :is(h3,p,small){margin:0;line-height:1.55}
+#app #releaseInfo details input{display:block;margin:6px 0}
+#app #releaseInfo [role=status]{display:block;margin-top:4px}
+#app #releaseInfo [role=status]:empty{display:none}
+#app .rcChoiceRow>.rcName:has(.choiceDetail){padding-inline:8px;gap:8px;width:100%}
+#app .rcChoiceRow>.rcName .choiceDetail{margin-inline-start:auto;flex:none;font-size:14px;font-weight:600;white-space:nowrap}
+#app .rcChoiceRow>.rcName>span:has(b){min-width:0;overflow-wrap:anywhere}
+#app .noShortcuts p{margin:14px 0 20px;line-height:1.6;word-break:keep-all}
+#app .noShortcuts button{margin-bottom:8px}
+#app .settings .diaryHelp summary{display:list-item;padding:14px 4px;cursor:pointer;font-weight:600}
+#app .settings .diaryHelp{border-top:1px solid var(--line);margin-top:12px}
 #app .releaseCard input{width:100%;user-select:text}
 #app .releaseCard summary{cursor:pointer;min-height:44px;padding-block:10px}
+#app #releaseInfo :is(h3,p,small,summary,details,[role=status]){color:inherit;opacity:1}
+#app #releaseInfo :is(button,input){background:var(--bg);color:var(--ink);opacity:1}
 #app .releaseCard :focus-visible{outline:3px solid currentColor;outline-offset:-5px}
 #app .diaryZero.empty{color:var(--ink);background:var(--bg);padding:16px;overflow-wrap:anywhere}
 #app .diaryZero.empty button[data-a=clear]{display:flex;margin:12px auto;color:var(--ink);background:var(--bg);border:2px solid currentColor;min-height:44px}
@@ -19934,8 +19984,8 @@ const phrases=[
         const dest=needsTarget(y)?'담을 곳 설정':targetName(m,y.target);
         const type=[...defs(),...m.drafts].find(t=>t.id===y.target);
         return '<div class="choice rcChoice"><div class=rcChoiceRow><button class="rcName '+(m.page==='preview'&&i===m.preview?'active':'')+'" data-a="preview:'+i+'">'+
-          (!type||needsTarget(y)?icon('book'):appearance.tile(type,m))+'<span><b>/'+esc(y.name)+'</b><small>'+y.rows.length+'회 · '+esc(dest)+(y.label?' · '+esc(y.label):'')+'</small><small>'+label+'</small></span></button>'+
-          (quick?'<label title="전체와 앞으로의 답변"><input aria-label="/'+esc(y.name)+' 전체와 앞으로의 답변" type=checkbox data-on="'+i+'" '+(y.mode==='all'?'checked':'')+'></label>':B('preview:'+i,'상세','next'))+'</div>'+
+          (!type||needsTarget(y)?icon('book'):appearance.tile(type,m))+'<span><b>/'+esc(y.name)+'</b><small>'+y.rows.length+'회 · '+esc(dest)+(y.label?' · '+esc(y.label):'')+'</small><small>'+label+'</small></span>'+(quick?'':'<span class=choiceDetail>상세 ›</span>')+'</button>'+
+          (quick?'<label title="전체와 앞으로의 답변"><input aria-label="/'+esc(y.name)+' 전체와 앞으로의 답변" type=checkbox data-on="'+i+'" '+(y.mode==='all'?'checked':'')+'></label>':'')+'</div>'+
           (y.diaryHint&&y.section>=2?'<small>'+esc(excerpt(y.diaryHint))+'</small>':'')+'</div>'
       }
       function excerpt(x){
@@ -19953,6 +20003,10 @@ const phrases=[
             '<h3 class=group>'+['기존 설정','추천','직접 정하는 단축어'][j]+' · 전체 '+ids.length+'개'+'</h3>')+
             ids.map(i=>choiceLine(m,m.choices[i],i)).join('')+(j===3?'</details>':'')
         }).join('');
+        if(!body&&session.folioScan?.full&&!m.unknownRules&&!plan.patch.length){
+          return intro('<div class="setup scroll noShortcuts"><h2>이 방에서 단축어를 찾지 못했어요</h2><p>이전 대화까지 모두 확인했어요. 크랙에서 단축어로 답변을 받은 뒤 다시 찾아보세요. 이미 보관한 글은 그대로예요.</p>'+
+            B('cancelSelection',session.book?'돌아가기':'시작 화면으로','back','primary')+B('lookupAnswers','다시 찾기','refresh')+'</div>')
+        }
         return intro('<div class="setup scroll"><div class=selecthead><h2>'+(m.only?'답변 직접 골라 담기':'어떤 답변을 모을까요?')+'</h2><p class=guide>'+
           (m.only?'이번에 고른 답변만 담아요. 앞으로의 설정은 바뀌지 않아요.':'대화에서 찾은 단축어예요. 다시 읽고 싶은 답변만 골라 주세요. 이름을 누르면 일부만, 체크하면 이전과 앞으로의 답변을 모아요.')+'</p></div>'+
           (session.batch?.length&&!m.only?B('undoBatch','기존 글 이동만 되돌리기'):'')+
@@ -20644,9 +20698,9 @@ const phrases=[
                 if(!host.isConnected||!reader.open||st?.multi!==m||session!==s)return;
                 m.dismissedError=s.error;m.error='';s.restoreReceipt='';
                 for(const notice of notices)notice.remove();
-                ok.remove();Updates.home(host,live)
+                ok.remove();Updates.home(host,live,()=>s.writing||st.archiving||s.savingBook)
               }
-            }else Updates.home(host,live)
+            }else Updates.home(host,live,()=>s.writing||st.archiving||s.savingBook)
           }
           scroll.onscroll=()=>{if(scroll.isConnected)m.homeY=scroll.scrollTop}
         }
@@ -21562,7 +21616,7 @@ const phrases=[
     }
     function model(){
       filterRows();
-      return ui.render({...st,narrow:st.small,version:releaseName,room:document.title.trim()||'현재 채팅방',skipReader:st.settings||st.small&&!st.reading});
+      return ui.render({...st,narrow:st.small,version:'모아봄 '+Updates.running,room:document.title.trim()||'현재 채팅방',skipReader:st.settings||st.small&&!st.reading});
     }
     function current(){return st.rows.find(r=>r.uid===st.current)}
     function panel(title,content){
@@ -21722,7 +21776,7 @@ const phrases=[
       updatePick();
     }
     function showRecordNotice(){
-      const n=st.recordNotice;if(!n||n.until<Date.now()||get('.veil'))return;
+      const n=st.recordNotice;if(st.settings||!n||n.until<Date.now()||get('.veil'))return;
       const canUndo=n.undo&&n.book===session.book;
       app.insertAdjacentHTML('beforeend','<div class=recordNotice role=status>'+esc(n.text)+(canUndo?B('recordUndo','실행 취소'):'')+'</div>');
     }
@@ -21771,7 +21825,7 @@ const phrases=[
       st.task={ids,hide,book:session.book,edits:session.edits};
       overlay(panel(hide?'목록에서 제외할까요?':'목록에 복원할까요?',
         '<p>'+esc(single?current().title:'선택한 일기 '+ids.length+'편 · 현재 목록 '+p.rows.length+'편 중')+'</p>'+
-        '<p>'+(hide?'크랙 대화와 일기에 쓴 제목, 작성자, 즐겨찾기는 그대로예요. 설정 → 기록 관리에서 복원할 수 있어요.':'원래 순서로 돌아가요. 검색어나 필터에 따라 보이지 않을 수 있어요.')+
+        '<p>'+(hide?'크랙 대화와 일기에 쓴 제목, 작성자, 즐겨찾기는 그대로예요. 설정 → 사용법과 문제 해결 → 일기 수집 설정 → 일기 목록과 연결 확인에서 복원할 수 있어요.':'원래 순서로 돌아가요. 검색어나 필터에 따라 보이지 않을 수 있어요.')+
         '</p><p id=writerNotice role=status></p><div class=wrap>'+B('dismiss','취소')+B('recordConfirm',ids.length+'편 '+(hide?'제외':'복원'),'','primary')+'</div>'));
     }
     function saveRecords(ids,hide,undo){
@@ -21864,11 +21918,11 @@ const phrases=[
         (retry?note:'')+(phase==='review'?B('archiveCancel','상태 확인 후 돌아가기','','primary'):
           B('archivePick',phase==='file'?'다른 파일 선택':phase==='apply'?'다시 불러오기':'백업 불러오기','',retry?'primary':'option'))+
         '<p class="archiveHint">직접 만든 모아봄 백업 JSON 파일만 선택하세요. 최대 64MiB까지 열 수 있어요.</p></section>'+
-        '<details class="archiveOld"><summary>이전 시험본을 사용하셨나요?</summary>'+option('migrate','이전 설정 가져오기','box')+'<p role=status id=migration></p></details>';
+        '<details class="archiveOld"'+(st.archiveFailure?.phase==='file'&&st.backupNote?.includes('예전 설정 파일')?' open':'')+'><summary>이전 시험본 설정</summary>'+option('migrate','이전 설정 가져오기','box')+'<p role=status id=migration></p></details>';
     }
     function archiveError(err){
       const msg={
-        'archive-format':'모아봄 전체 백업 파일이 아니에요. 시험본 파일은 이전 설정 가져오기를 이용하세요.',
+        'archive-format':'모아봄 전체 백업 파일이 아니에요. 예전 설정 파일이면 아래의 ‘이전 시험본 설정’에서 가져오세요.',
         'archive-version':'지원하지 않는 백업 버전이에요. 프로그램 버전을 확인하세요.',
         'archive-size':'파일 크기나 데이터 범위가 처리 한도를 넘었어요. 파일은 최대 64MiB입니다.',
         'archive-invalid':'백업 데이터나 이 기기의 저장 항목이 올바르지 않아요.',
@@ -22008,7 +22062,7 @@ const phrases=[
         }).join('')+B('saveDiaryKeys','고유 단축어 설정 저장','','primary'):'<p>찾은 단축어가 없어요. 위에서 대화를 다시 찾아보세요.</p>'):option('openManual','일기 단축어 직접 입력','book')+'<p>처음 모을 때 단축어를 선택하거나 입력할 수 있어요. 이름 설정은 아래에서 관리하세요.</p>')+
         '<details '+(scopes.length?'open':'')+'><summary>같은 이름의 일기 단축어 관리</summary><p>작성자와 별개로 같은 이름의 단축어에 모두 적용돼요. 이름을 해제하면 기존 일기가 숨겨질 수 있어요. 다시 등록하면 볼 수 있어요.</p>'+
         scopes.map((x,i)=>line(x.name,true,x.local,true,choices.some(y=>slashName(y.name)===slashName(x.name))?'기존 이름 설정':'이번에 발견되지 않음',i,'data-legacy')).join('')+
-        '<details><summary>발견되지 않은 이름 추가</summary><label>단축어 이름<input id=extraKey maxlength=300 placeholder="/일기"></label><select id=extraScope aria-label="추가할 이름 적용 범위">'+scopeOptions(true)+'</select></details>'+B('saveKeys','이름 설정 저장','','option')+'<p role=status id=keyNote></p></details>'
+        '<details><summary>발견되지 않은 이름 추가</summary><label>단축어 이름<input id=extraKey maxlength=300 placeholder="/일기"></label><select id=extraScope aria-label="추가할 이름 적용 범위">'+scopeOptions(true)+'</select></details>'+B('saveKeys','같은 이름의 단축어에 적용','','option')+'<p role=status id=keyNote></p></details>'
     }
     async function storeDiaryKeys(){
       const s=session;
@@ -22032,16 +22086,16 @@ const phrases=[
       const hidden=st.hiddenRows.length+(f?.records||[]).filter(x=>x.hidden).length;
       const group=(label,items)=>'<section class=configBlock><h3>'+label+'</h3><div>'+items.map(([cmd,title,sub,k])=>B(cmd,(k==='mail'?Support.mailIcon:'')+'<span><b>'+title+'</b><small>'+sub+'</small></span>',k==='mail'?'':k,'rcOption')).join('')+'</div></section>';
       return '<div class=configGrid>'+
-        group('모으기',[['folioSetup','모을 기록 변경',f?'이 방에서 '+n+'개 모으는 중':'이 방의 답변을 찾아요','list'],['menu2','빠진 글 찾기','오래된 대화 다시 보기 · 직접 고르기','search'],['legacyKeys','일기 단축어 직접 관리','이전 설정 확인 · 이름 등록','book']])+
+        group('모으기',[['folioSetup','모을 기록 변경',f?'이 방에서 '+n+'개 모으는 중':'이 방의 답변을 찾아요','list'],['menu2','빠진 글 찾기','오래된 대화 다시 보기 · 직접 고르기','search']])+
         group('꾸미기',[['menu0','테마와 여는 장면',(m.look?.skin==='cracker'?'크래커':'모아봄')+(m.look?.mode==='plain'?' · 장식 없이 읽기':''),'book'],['typeSettings','글자와 배경','글자 크기 '+st.style.size,'set']])+
-        group('보관',[['menu4','백업 및 복원',downloadStatus(),'box'],['hiddenAll','숨긴 글',hidden+'편','hide'],['menu1','일기 속 이름','같은 인물의 다른 이름을 하나로 묶어요','person']])+
+        group('보관',[['menu4','백업 및 복원',downloadStatus(),'box'],['hiddenAll','숨긴 글',hidden+'편','hide']])+
         group('도움',[['menu5','사용법과 문제 해결','처음 사용 · 제보 · 실행 버튼 복구','info'],['news','모아봄 소식지','새로 달라진 점과 지난 소식','mail']])+
-        '</div>'+option('menu6',releaseName+' · 비공식','info')
+        '</div>'+option('menu6','프로그램 정보','info')
     }
     function config(v){
       let html='',i=st.sub;
       if(i<0)html=names.map((n,i)=>option('menu'+i,n,['book','person','refresh','list','box','info','info'][i])).join('');
-      if(!trial&&i<0)html=settingsIndex();
+      if(!trial&&i<0){st.diaryHelp=false;html=settingsIndex()}
 
       if(i===4)html=archivePage();
       if(i===0){
@@ -22060,15 +22114,20 @@ const phrases=[
       if(i===3)html='<p>이 화면에서는 일기의 작성자와 연결 상태를 확인해요. 모든 유형의 숨긴 글은 설정 → 보관에서 확인할 수 있어요.</p>'+option('recordBin','제외한 일기 · '+st.hiddenRows.length+'편','list')+(!trial&&session.book?option('hiddenAll','숨긴 글','list'):'')+'<h3>일기 목록 '+st.rows.length+'편</h3><p>'+esc(session.book?'마지막 수집 '+new Date(session.book.completedAt).toLocaleString('ko-KR'):'아직 수집하지 않았습니다.')+'</p>'+option('findOlder','이전 대화까지 확인','refresh')+option('guide','수집 안내 다시 보기','book')+recordIssues();
       if(i===5&&unlocked)html='<p>수집과 저장 상태를 확인할 수 있습니다. 상세 진단에는 단축어와 인물 후보가 포함됩니다. 진단 자료는 공개 댓글에 붙이지 마세요.</p>'+option('simple','진단 복사','info')+option('detail','상세 진단 복사','list')+option('file','진단 JSON 저장','box')+'<p role=status id=result></p>';
       if(i===5&&!trial)html=option('problemHelp','문제 알리기','info')+option('errorHistory','최근 오류 · 오류 기록 지우기','list')+'<p>이 브라우저에 저장되며 기기를 옮길 때 백업이 필요해요.</p>'+option('guide','기록 모으는 방법','book')+
-        option('resetLaunch','실행 버튼 위치 되돌리기','refresh')+option('menu4','이전 설정 가져오기 · 백업 및 복원','box')+option('menu3','일기 목록과 연결 확인','list')+
+        option('resetLaunch','실행 버튼 위치 되돌리기','refresh')+option('menu4','백업 및 복원','box')+
+        '<details class=diaryHelp'+(st.diaryHelp?' open':'')+'><summary>일기 수집 설정</summary>'+
+        '<p>일기장에 담을 단축어를 직접 등록하거나 이전 이름 규칙을 확인해요.</p>'+
+        option('legacyKeys','일기 단축어 관리','book')+
+        (session.book?option('menu3','일기 목록과 연결 확인','list'):'')+
+        (session.book&&!st.rows.length&&(st.hiddenRows.length||session.book.entries.length||session.edits?.directory?.groups?.length||session.edits?.writerPeople?.length||session.edits?.authorRules?.length||session.cast?.people?.length)?option('menu1','인물 관리','person'):'')+'</details>'+
         (unlocked?'<details><summary>개발자용 고급 진단</summary><p>개발자가 원인을 분석할 때만 사용하세요. 일반 제보에는 필요하지 않아요. 기본 진단에는 수집 상태와 통계가, 상세 진단에는 응답별 분석과 인물 이름이 포함될 수 있어요. JSON은 선택하면 원문과 개인 제목도 포함해요.</p>'+html+'</details>':'');
-      if(i===6)html='<h3>모아봄 · Moabom</h3><p>크랙 대화에서 원하는 답변을 골라 모음집에 보관하고 다시 읽는 개인용 프로그램입니다. 크랙의 공식 제품이 아닙니다.</p>'+B('version',releaseName,'info','versionInfo')+(!trial?'<div class="releaseCard" id="releaseInfo"></div>':'')+(unlocked?devActions():'');
+      if(i===6)html='<h3>모아봄 · 공개 베타</h3><p>크랙 대화에서 원하는 답변을 골라 모음집에 보관하고 다시 읽는 개인용 프로그램입니다. 크랙의 공식 제품이 아닙니다.</p>'+B('version','현재 버전 '+Updates.running,'info','versionInfo')+(!trial?'<div class="releaseCard" id="releaseInfo"></div>':'')+(unlocked?devActions():'');
       const outer=!trial&&st.multi.page!=='diary';
       const destination=(st.settingsFrom||'이전 화면')+'으로 돌아가기';
       const direct=outer&&(i<0||st.directSettings);
       const heading=direct?'':B('back','설정으로','back','',true);
       const nav=outer?(i>=0&&!st.directSettings?'<nav>'+B('leaveSettings',destination,'back')+'</nav>':''):v.navigation;
-      return '<div class="scroll rcSettings"><div class=settings><h2 class=row>'+B('back','뒤로','back','',true)+(i===8?'일기 단축어 직접 관리':names[i]||'설정')+'</h2>'+html+'</div></div>';
+      return '<div class="scroll rcSettings"><div class=settings><h2 class=row>'+B('back','뒤로','back','',true)+(i===8?'일기 수집 설정':names[i]||'설정')+'</h2>'+html+'</div></div>';
     }
     function devActions(){return option('dev','개발자 화면 열기','set')+option('lock','개발자 모드 해제')}
 
@@ -22133,12 +22192,12 @@ const phrases=[
       if(st.noMatch&&st.visible.length){st.noMatch=false;st.current=st.visible[0];return draw()}
       if(st.pick)body=recordPanel();
       else if(st.settings)body=config(v);
-      else if(!st.rows.length&&st.hiddenRows.length)body='<div class=scroll><div class=empty><h2>모든 일기를 목록에서 제외했어요.</h2><p>이 방의 일기 '+st.hiddenRows.length+'편을 다시 볼 수 있어요.</p>'+B('recordBin','제외한 일기 보기','','primary')+B('refresh','새 일기 갱신','refresh')+'</div></div>'+v.navigation;
+      else if(!st.rows.length&&st.hiddenRows.length)body='<div class=scroll><div class=empty><h2>모든 일기를 목록에서 제외했어요.</h2><p>이 방의 일기 '+st.hiddenRows.length+'편을 다시 볼 수 있어요.</p>'+B('recordBin','제외한 일기 보기','','primary')+B('peopleOpen','인물 관리','person')+B('refresh','새 일기 갱신','refresh')+'</div></div>'+v.navigation;
       else if(first)body=intro();
       else if(!st.rows.length){
         const waiting=stage(s)||s.error||run&&!run.d.complete;
         body='<div class=scroll><div class=empty>'+(waiting?'':'<h2>'+(s.book?'표시할 일기가 없어요':'첫 일기를 모아 보세요')+'</h2><p>일기를 요청할 때 쓴 단축어를 확인해 주세요.</p>'+
-          B('refresh',s.book?'다시 찾기':'일기 찾기','refresh','primary')+B('commands','단축어 확인'))+'</div></div>'+v.navigation;
+          B('refresh',s.book?'다시 찾기':'일기 찾기','refresh','primary')+B('commands','빠진 글 찾기')+B('peopleOpen','인물 관리','person'))+'</div></div>'+v.navigation;
 
       }else body='<main>'+(v.solo?'':v.list)+(st.noMatch&&!st.visible.length&&!v.solo?'<section class=empty>조건에 맞는 일기가 없어요.</section>':v.reader)+'</main>';
       const solo=!st.pick&&v.solo&&!st.settings&&!!st.rows.length;
@@ -22287,6 +22346,9 @@ const phrases=[
     }
     function back(){
       if(st.settings&&st.sub===7)return returnNames();
+      if(st.settings&&st.diaryHelp&&[8,1,3].includes(st.sub)){
+        st.sub=5;draw();get('.diaryHelp summary')?.focus();return
+      }
       if(st.restore){st.restore=null;return draw()}
       if(get('.veil'))return dismiss();
       if(st.pick)return finishPick();
@@ -22385,7 +22447,7 @@ const phrases=[
       return '<div class=welcome><b>이 방에서 발견한 작성자</b><p>'+
         esc(authors.slice(0,3).map(p=>p.label+' '+p.rows.length+'편').join(' · '))+
         (authors.length>3?' 외 '+(authors.length-3)+'명':'')+(count?' · 확인할 일기 '+count+'편':'')+'</p>'+
-        B('peopleOpen','인물 정리','person','primary')+B('peopleLater','바로 읽기')+'</div>';
+        B('peopleOpen','인물 관리','person','primary')+B('peopleLater','바로 읽기')+'</div>';
     }
     function peoplePanel(){
       st.peopleStamp=session.castStamp;
@@ -22410,7 +22472,7 @@ const phrases=[
         pairs.map(({a,b,why},i)=>'<p>'+esc(a.label+' · '+b.label)+'<br><small>'+why+'</small></p>'+
           B('peoplePair'+i,'같은 인물로 묶기')+B('peopleApart'+i,'별개로 유지')).join('')+'</details>':'';
       const undo=st.undo&&st.undo.directory===session.edits?.directory;
-      return '<div class=people><p>한 편은 일기 속 이름을 누르고, 여러 편은 일기장 목록 → 여러 글 선택 → 작성자 지정에서 고쳐요. 이곳에서는 이 방의 이름을 묶거나 나눌 수 있어요. 직접 바꾼 일기 제목은 그대로예요.</p>'+
+      return '<div class=people><p>이 방의 일기 작성자 이름을 정리해요. 한 편은 일기 속 이름을 누르고, 여러 편은 일기장 목록 → 여러 글 선택 → 작성자 지정에서 고쳐요. 이곳에서는 이 방의 이름을 묶거나 나눌 수 있어요. 직접 바꾼 일기 제목은 그대로예요.</p>'+
         (st.welcome?B('peopleLater','지금 읽기','book','primary'):'')+
         (undo?'<div class=undo role=status>'+esc(st.undo.text)+B('peopleUndo','실행 취소')+'</div>':'')+
         (!choosing?sections+suggestions:'')+
@@ -22956,7 +23018,7 @@ function cancelNames(){
       }
       if(a==='pickAnswers')return libraryUI.configure('setup',true);
       if(a==='openManual'){st.settings=false;st.multi.manualOrigin=st.multi.page;st.skip=false;fillFirst(session);return libraryUI.go('diary')}
-      if(a==='legacyKeys'){st.sub=8;return draw()}
+      if(a==='legacyKeys'){st.diaryHelp=true;st.sub=8;return draw()}
       if(a==='findOlder'){
         if(!session.book)return libraryUI.configure('setup',true);
         if(!window.confirm('이 방의 이전 대화까지 조회하고 현재 수집 설정에 맞는 글을 저장할까요? 설정은 유지해요.'))return;
@@ -23041,6 +23103,7 @@ function cancelNames(){
           if(!run&&session.startup?.scan?.busy)session.startup.scan.ac.abort();
           st.settings=true;
         }
+        st.diaryHelp=st.sub===5&&['menu1','menu3'].includes(a);
         st.selected=null;st.sub=+a.slice(4);return draw();
       }
       if(a.startsWith('set:')||a==='default')return tune(a);
@@ -23062,7 +23125,7 @@ function cancelNames(){
           btn('common').value=values[0].join('\n');btn('local').value=values[1].join('\n');
           settings(true);filterSaved(session);
           if(session.settingsOK){if(!session.book)session.startup=null;draw()}
-          return toast(session.settingsOK?'이름 설정 저장 완료':btn('saved').textContent)
+          return toast(session.settingsOK?'같은 이름의 단축어에 적용했어요':btn('saved').textContent)
         }
         case 'collect':case 'refresh':return collect();
         case 'full':return collect(true);
