@@ -1,7 +1,7 @@
 // Run from the repository root with Node.js. No network or user records.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const files=['CHANGELOG.md','LICENSES.txt','Moabom.user.js','README.md','export.js','verify.cjs'];
+const files=['CHANGELOG.md','LICENSES.txt','Moabom.user.js','Moabom.version.json','README.md','export.js','verify.cjs'];
 function inventory(dir=''){
  return fs.readdirSync(path.join(__dirname,dir),{withFileTypes:true}).flatMap(d=>{
    if(!dir&&d.name==='.git')return [];
@@ -13,7 +13,13 @@ function inventory(dir=''){
 assert.deepEqual(inventory().sort(),files);
 const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8');
 for(const f of files){
- const s=read(f);
+ let s=read(f);
+ if(f==='Moabom.user.js'){
+  const icon=s.match(/class=collectMark [^>]*src="(data:image\/png;base64,([A-Za-z0-9+/=]+))"/);
+  assert(icon);
+  assert.equal(require('node:crypto').createHash('sha256').update(Buffer.from(icon[2],'base64')).digest('base64'),'LmZbAmnKTgSRDdLFiBwz/uCjfeJh35NUkOBwkQPSE2c=');
+  s=s.replace(icon[1],'');
+ }
  assert.ok(!/(?:[a-f0-9]{24}|[a-z]:[\\/]Users[\\/]|\/Users\/|\/home\/|github_pat_[a-z0-9_]{12,}|gh[pousr]_[a-z0-9]{16,}|Bearer\s+[\w.-]{12,}|-----BEGIN [\w ]+PRIVATE KEY-----|data:image\/\w+;base64,|[\w-]{15,}\.[\w-]{20,}\.[\w-]{15,})/i.test(s),f);
  if(f.endsWith('.js'))new Function(s);
 }
@@ -31,15 +37,24 @@ const field=k=>{
 assert.equal(field('name'),'모아봄');
 assert.equal(field('namespace'),'local.crack.history');
 assert.equal(field('match'),'https://crack.wrtn.ai/*');
-const version=field('version');
-assert.match(version,/^\d+\.\d+\.\d+$/);
-assert.equal(js.split("version:'"+version+"'").length,3);
-assert.ok(read('CHANGELOG.md').includes('## '+version+' '));
+const version='0.9.1',manager=field('version');
+assert.equal(manager,'0.9.0.10');
+assert(js.includes("version:'"+version+"',channel:'시험판',candidate:'RC3',build:'T10'"));
+assert.ok(read('CHANGELOG.md').includes('## '+version+' RC3'));
+assert(!js.includes('#app .single{')&&js.includes('#app .rcAnswers .answerRow'));
+assert(js.includes("get(':scope > [role=status].notice')"));
 // Neither reading surface should install separate artwork controls.
 assert.doesNotMatch(js,/\b(?:connectZoom|openZoom|activeZoom|zoomTargets|zoomOpen|sceneZoom|zPan|zBar|zHint)\b|data-z=|원형 확대/);
 assert.match(js,/touch-action:\s*pan-y pinch-zoom/);
 const url='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.user.js';
 for(const k of ['downloadURL','updateURL'])assert.equal(field(k),url);
+const releaseText=read('Moabom.version.json');
+const releaseInfo=JSON.parse(releaseText);
+assert.deepEqual(releaseInfo,{schema:1,version:manager});
+assert.match(releaseInfo.version,/^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2,3}$/);
+assert.equal(releaseText.trim(),JSON.stringify(releaseInfo));
+assert.deepEqual([...js.matchAll(/const running='([^']+)';/g)].map(x=>x[1]),[manager]);
+assert.deepEqual([...js.matchAll(/const endpoint='([^']+)';/g)].map(x=>x[1]),[url.replace('Moabom.user.js','Moabom.version.json')]);
 assert.ok(read('README.md').includes('('+url+')'));
 for(const key of ['CrackHistory.library','crackHistory.preferences.v1','crackHistory.titles.v1.','crackHistory.cast.v1.'])assert.ok(js.includes(key));
 const api=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return {DiaryAuthors,DiaryList,analyzeRoomAuthors,RoomIdentity,AuthorAdapter,AuthorEvidence,BookList,reconnect,tryWindow,checkpoint,savedCounts,DiaryTypeset,DiaryV5Bridge,DiarySplit,diaryReading}')();
@@ -84,7 +99,8 @@ assert.match(cards[2].list.authorName,/확인 필요/);
  api.BookList.assign(cards,byId,titles,hidden);
  assert.equal(cards[0].list,null);
  assert.equal(cards[0].hiddenList.title,'내 제목');
- assert.equal(cards[1].list.ordinal,1);
+ assert.equal(cards[0].hiddenList.ordinal,1);
+ assert.equal(cards[1].list.ordinal,2);
  api.BookList.assign(cards,byId,titles,{});
  assert.equal(cards[0].hiddenList,null);
  assert.equal(cards[0].list.title,'내 제목');
@@ -252,7 +268,7 @@ assert.deepEqual(sample.ids,['one','two']);
 assert.ok(sample.list.includes('data-a="d1"')&&!sample.list.includes('data-a="d0"'));
 assert.equal(sample.reader.split('<mark>').length,3);
 assert.ok(!sample.reader.includes('<img>'));
-assert.ok(sample.header.includes(version));
+assert.ok(!sample.header.includes(version));assert.ok(sample.reader.indexOf('class=endNav')>sample.reader.indexOf('class=prose'));
 assert.ok(!/호숫가의 여름|location\.reload\(|document\.onclick\s*=/.test(js.slice(viewStart)));
 const row={uid:'x',author:'가람',baseTitle:'가람의 일기 01',date:'2035-01-01',resume:true};
 const list=r=>ui.render({current:'x',rows:[r],version}).list;
@@ -294,9 +310,13 @@ assert(typeset(asText(cardBox),'답글').includes('<mark>답글</mark>'));
 assert(typeset(asText(cardBox)).includes('frame double'));
 assert.equal(typeset(asText(grids090)).match(/gScroll/g).length,3);
 assert(typeset(asText(grids090),'값25').includes('<mark>값25</mark>'));
+for(const side of ['17 29','작은 안내문']){
+ const html=typeset(faceLines+'  '+side,side);
+ assert(html.includes('class="readerLegend"')&&html.includes('| () () |')&&html.includes('|||||</div>')&&html.includes('<mark>'+side+'</mark>'));
+}
 for(const t of [faceLines,'~~~PC\n'+faceLines+'\n~~~']){
  const html=typeset('앞 문장\n'+t+'\n뒤 문장','기다려');
- assert(html.includes('drawingRoll')&&html.includes('| () () |')&&html.includes('<mark>기다려</mark>'));
+ assert(html.includes('class="readerLegend"')&&html.includes('| () () |')&&html.includes('<mark>기다려</mark>'));
 }
 for(const s of ['frame double','<strong>비가</strong>','  ☑','<s>기록</s>','class="words"></div>','>    저녁 거리</div>'])
  assert.ok(framed.includes(s),s);
@@ -309,6 +329,25 @@ for(const body of [
  '기록\n\x60\x60\x60js\n'+frame+'\n\x60\x60\x60\n끝'
 ])assert.ok(!typeset(body).includes('frame double'));
 const side=['(\\_/)    **토끼 한 마리**','(•_•)    들판 위를 뛰어간다.','/ >🥕    당근도 한 개.'].join('\n');
+const contacts=['    (\\_/)       🟢 Sky','    ( •_•)      🟠 River','    / >📱       17 29'].join('\n');
+for(const tag of ['PC','/기록','text','']){
+ const page=typeset('~~~'+tag+'\n'+contacts+'\n~~~','River');
+ assert(page.includes('readerLegend')&&page.includes('<mark>River</mark>')&&page.includes('17 29'));
+}
+const nested=['      .---.','     /     \\   <-- [ Test warning ]','    ( () () )      "Hello!" (╯°□°）╯︵ ☎','     \\  ^  /','      |||||'].join('\n');
+for(const figure of [nested,nested.replace('   <--','\t←'),nested.replace('() ()','◉  ◉')]){
+  for(const page of [figure,'~~~PC\n'+figure+'\n~~~','기록\n~~~text\n'+figure+'\n~~~']){
+    const h=typeset(page,'Hello');
+    assert.equal(h.match(/class="stroke"/g)?.length,5);
+    assert.equal(h.match(/class="words"/g)?.length,2);
+    assert(h.includes('<mark>Hello</mark>')&&h.includes('╯︵')&&h.indexOf('readerLegend')<h.indexOf('☎'));
+  }
+}
+assert(!typeset('앞\n~~~js\n'+nested+'\n~~~\n뒤').includes('readerLegend'));
+
+const gestures=typeset('  ( ◣_◢)و━･~   <-- 산책 중\n  ( ◜o◝ )     <-- 집에 도착');
+assert(gestures.includes('figure linked')&&gestures.includes('readerLegend'));
+assert(!typeset('앞\n~~~js\n'+contacts+'\n~~~\n뒤').includes('readerLegend'));
 const paired=typeset(side,'토끼');
 assert.equal(paired.match(/class="stroke"/g).length,3);
 assert.ok(paired.includes('<strong><mark>토끼</mark> 한 마리</strong>'));
@@ -445,9 +484,9 @@ assert.ok(fallback.reader.includes('<p>앞\n**글**\n끝</p>'));
  assert.deepEqual(parts.filter(s=>s.includes('*')||s==='VS'),['*---A--*','VS','*--B---*']);
  assert.equal(parts.slice().sort().join(''),pair.split(/\s+/).filter(Boolean).sort().join(''));
  const note='+------------+\n| 오늘의 기록 |\n| 날씨: 맑음 | 기분: 행복 |\n+------------+';
- assert.ok(typeset(note).includes('frame single notice'));
- assert.ok(!typeset(note.slice(0,-1)).includes('frame single notice'));
- assert.ok(!typeset('앞\n'+ticks+'js\n'+note+'\n'+ticks+'\n끝').includes('frame single notice'));
+ assert.ok(typeset(note).includes('frame single readerNotice'));
+ assert.ok(!typeset(note.slice(0,-1)).includes('frame single readerNotice'));
+ assert.ok(!typeset('앞\n'+ticks+'js\n'+note+'\n'+ticks+'\n끝').includes('frame single readerNotice'));
  const banner='╔════════════════════╗\n║  ★  B L U E   S K Y  ★  ║\n║ 오늘의 하늘은 참 맑다. ║\n╚════════════════════╝';
  assert.ok(typeset(banner).includes('<span class="spacedWord">B L U E</span>   <span class="spacedWord">S K Y</span>'));
  assert.ok(typeset(banner,'S K Y').includes('<mark>S K Y</mark>'));
@@ -557,6 +596,17 @@ async function checkArchive(){
    for(const literal of ['[//]: # (닫히지 않음','[//]: # (첫째) 더 읽기 (끝)','[상태창]','<!-- 열린 글','출력하지 말라고 말했다.'])
      assert.equal(body(literal),literal);
    const command={name:'/스킵',review:true,rows:[{hint:{target:'general'}}]};
+   for(const name of ['세계진행','독립진행','하루진행','스킵','이어서']){
+     const vote=text=>({name,rows:[{status:'linked',hint:{review:true},hits:[{name,kind:'direct'}],field:{gaps:['','']},parts:[{text}]}]});
+     const panel='~~~현재 상황\n날짜: 2032/02/23\n위치: 호수\n~~~',story='*그는 호수를 보았다.*';
+     for(const text of [story,panel+'\n'+story,story+'\n'+panel]){
+       assert.equal(section(vote(text)),3);
+       assert.equal(section({...vote(text),pref:{on:true}}),0);
+       assert.equal(section(vote(text+'\n~~~일기\n오늘의 일기\n~~~')),2);
+     }
+     assert.equal(section(vote(panel)),2);
+     assert.equal(section(vote(story+'\n'+panel.slice(0,-3))),2);
+   }
    // An index without a response cannot vote to collapse a shortcut.
    assert.equal(section(command),2);
    assert.equal(section({...command,name:'/이어서'}),2);
@@ -678,6 +728,40 @@ async function checkArchive(){
  // retained for searches, and separately check the reader-visible text.
  {
    const P=Folio.presentation,flow=P.flow;
+   for(const type of ['doc','pc','general']){
+     const text=['~~~','X:\\samples','├── folder\\subfolder\\'+'abc'.repeat(60)+'.txt','└── backup.zip','~~~'].join('\n');
+     const r={parts:[{text}]},v=P.inspect(r,type);
+     const plan=flow.plan(text,P.info.analyze(r,type,v));
+     assert.equal(plan.groups.filter(g=>g.kind==='file').length,3);
+     assert.equal(P.view(r,v).map(x=>x.text).join(''),text);
+   }
+   const core='~~~보고서\n# 관찰 보고서\n일시: 18:00\n작성자: 파도\n**바다**｜"함께 가자."\n비고: 인용을 보존\n~~~';
+   const scene='\n\n*그는 서류를 내려놓고 복도로 걸어 나갔다.*\n\n**바다**｜"갈까?"';
+   const readReport=text=>{const row={parts:[{text}]};return P.view(row,P.inspect(row,'report')).map(x=>x.text).join('').trim()};
+   assert.equal(readReport(core+scene),core);
+   for(const rest of [scene+'\n비고: 대화 예시',scene+'\n'+core,'\n\n**바다**｜"갈까?"','\n\n> 발췌한 대사'])assert.equal(readReport(core+rest),core+rest);
+   const pc='~~~PC\n[OS: Test]\n[User: Guest]\n검색 기록: 지도\nFrom: user@example.invalid\nSubject: 바닷가로 떠나는 기차\n│   ├── travel.txt - 여행 안내와 바닷가 노트를 저장합니다.\n~~~\n\n[//]: # (Never show this.)';
+   const recent=P.cache();
+   for(const split of [pc.length,13,pc.length-8]){
+     const r={q:'mail',parts:[pc.slice(0,split),pc.slice(split)].filter(Boolean).map((text,i)=>({text,id:'p'+i}))};
+     for(const item of [r,JSON.parse(JSON.stringify(r))]){
+       const v=recent(item,'pc'),text=P.view(item,v).map(x=>x.text).join('');
+       assert(!text.includes('Never')&&text.includes('기차'));assert.equal(item.parts.map(p=>p.text).join(''),pc);
+       for(const type of ['pc','general']){
+         const layout=flow.plan(text,P.info.analyze(item,type,v));
+         assert(layout.groups.some(g=>g.kind==='file'&&layout.rows[g.i].s.includes('travel.txt')));
+         assert(!layout.groups.some(g=>g.kind==='code'))
+       }
+       item.parts[0].text='바뀐 내용';assert.notEqual(recent(item,'pc'),v)
+     }
+   }
+   for(const k of ['general','chat']){
+     const plan=text=>{const row={parts:[{text}]},v=P.inspect(row,k);return flow.plan(text,P.info.analyze(row,k,v)).groups};
+     const dialog='~~~text\n[Rain]\nFor me? (나에게?)\n[Sky]\nIf you like it. (좋다면.)\n(한 번 더)\n~~~';
+     assert(!plan(dialog).some(g=>g.kind==='code'));
+     assert(plan(dialog.replace('~~~text','~~~js')).some(g=>g.kind==='code'));
+     assert(plan('~~~\nif (ready) {\n show();\n}\n~~~').some(g=>g.kind==='code'));
+   }
    const doc={
      createTextNode:text=>({textContent:text,visible:text}),
      createDocumentFragment:()=>doc.createElement('fragment'),
@@ -721,6 +805,16 @@ async function checkArchive(){
      roomText.replace('🟢 산호 (온라인)','[시스템] 입장'),roomText.replace('🟢 산호 (온라인)','[사진을 삭제했습니다]'),
      '산호: 이런 모임이 있어.\n'+roomText,'~~~js\n'+roomText+'\n~~~'
    ])assert.equal(members(other),undefined);
+   for(const mode of ['pc','general','chat']){
+     for(const body of [nested,'~~~PC\n'+nested+'\n~~~']){
+       const picture=channel(body,mode).plan;
+       assert(picture.groups.some(g=>g.picture&&g.end-g.i===5));
+       assert(picture.rows.find(r=>r.side?.note?.includes('Hello')).side.note.endsWith('☎'));
+     }
+     const d=channel(contacts,mode);
+     assert(d.plan.groups.some(g=>g.picture));
+     assert.equal(d.plan.rows.filter(r=>r.side).length,3);
+   }
    const heading=(text,q)=>{
      const root=doc.createElement('pre'),d=channel(text);
      assert(!flow.render(root,text,d.plan,flow.matches({parts:[{text}]},null,q)).reason);
@@ -731,7 +825,7 @@ async function checkArchive(){
    assert(heading(roomText,'---').startsWith('---'));
    assert(heading(roomText.replace('(3)','(4)'),'바닷길').startsWith('---'));
    const outline='□ 작업 계획\n├ 장소: 도서관\n├ 내용: 산책을 마치면 읽은 책을 제자리에 돌려놓고 다음 독자를 위해 자리를 정리합니다.\n└ 참고: 아래 표';
-   assert(channel(outline.replace('작업 계획','준비 사항'),'doc').kinds.includes('art'));
+   assert(channel(outline.replace('작업 계획','준비 사항'),'doc').kinds.includes('record'));
    const sample=channel(outline,'doc');
    assert(!sample.kinds.includes('art'));
    const plan=sample.plan;
@@ -844,6 +938,21 @@ async function checkArchive(){
      assert(!result.reason,result.reason);assert.equal(root.textContent,text);
      return {visible:root.visible,layout,hits,kinds:layout.groups.map(x=>x.kind)}
    };
+   const tree=['📂 [ C:\\folder\\long path ]',' ├─ 📄 '+ 'abc_'.repeat(35)+'.txt',
+      ' │  번역문을 보존합니다.',' │  └─ [Memo]: 설명을 읽어 주세요.',' └─ 📩 From: Test <test@example.invalid>'].join('\n');
+   for(const t of [tree,'~~~PC\n'+tree+'\n~~~','~~~text\n'+tree]){
+     const x=run(t,'번역문');
+     assert.equal(x.kinds.filter(k=>k==='file').length,5);
+     assert.equal(x.hits[0][0],t.indexOf('번역문'));
+     assert(!x.kinds.includes('art')&&!x.kinds.includes('code'));
+     assert.equal((typeset(t).match(/class="fileWrap/g)||[]).length,5);
+   }
+   const log='~~~text\n━━━━━━━━━━━━━━\n'+('긴 번역문을 포함한 여행 일기 본문을 읽습니다.\n'.repeat(4));
+   const card=splitText(log);
+   const rendered=typeset(card.piece.body,'번역문',card);
+   assert(!rendered.includes('class="code'));
+   assert.equal((rendered.match(/<mark>번역문/g)||[]).length,4);
+   assert(typeset('앞\n~~~js\nconst x = 1;\n~~~\n뒤').includes('class="code'));
    const panel='~~~상태창\n위치: 산책로\n기분: 좋음\n소지품: 지도\n~~~\n';
    const screen='~~~PC\n[OS: Spring]\n[User: Guest]\n📂 기록\n- 내용: 산책\n- 장소: 공원\n*';
    const asset='~~~노트\n- 정산: 여행\n- 비용: 오천 원\n결론: 완료\n~~~\n';
@@ -1051,6 +1160,12 @@ async function checkArchive(){
    const index=[{q:item.q,n:item.n,room:id,status:item.status,hits:field.hits,ids:['m1','m2'],options:[],sign:'abc',hint}];
    const scan={index,full:true,live:new Map([[item.q,item]])};
    const common=Folio.shared(),s={common},choice={key,on:true,target:'letter',local:true};
+   const once={...choice,once:item.q,sign:index[0].sign};
+   const single=Folio.project(s,scan,[once]);
+   assert.equal(single.f.rules.length+single.g.rules.length,0);
+   assert.deepEqual(single.f.records[0].parts,parts);
+   assert.throws(()=>Folio.project(s,scan,[{...once,sign:'different'}]));
+   assert.deepEqual(Folio.project(s,scan,[{...once,target:'diary'}]).f.diaries,[[item.q,'/편지']]);
    assert.equal(Folio.project(s,scan,[]).f.records.length,0);
    common.rules.push({key,on:false,target:'general'});
    assert.equal(Folio.project(s,scan).f.records.length,0);
@@ -1063,12 +1178,15 @@ async function checkArchive(){
    g.records[0].links.push('general','phone');
    f.records[0].removed.push('phone');
    f.records[0].hidden=true;
+   g.records[0].favorite=true;
    const checked=await Archive.decode(await Archive.encode(remote));
    const merged=await Archive.plan(local,checked.body.data,checked);
    const records=merged.updates[0].book.folio.records;
    assert.equal(records.length,1);
    assert.deepEqual(records[0].links,['letter','general']);
    assert(records[0].hidden&&merged.stats.conflicts);
+   assert.equal(records[0].favorite,true);
+   records[0].favorite=false;
    local.rooms[0]=merged.updates[0];
    assert.equal((await Archive.plan(local,remote)).updates.length,0);
    g.records[0].parts=[];
@@ -1359,11 +1477,41 @@ async function checkArchive(){
  RoomOwner.capture(scanned,recent,[{...row,raw:{userId:'someone-else'}}]);
  assert.equal(RoomOwner.inspect(recent).status,'mixed');
 }
+// A parenthetical stage direction in a conversation is not a program.
+{
+ const P=Function(js.slice(js.indexOf("  'use strict';"),js.indexOf('  const host ='))+';return Folio.presentation')();
+ for(const type of ['general','chat']){
+   const text='~~~\n[Rain]\nHello (안녕)\n[Sky]\n... (잠시 침묵)\n[Rain]\nHello (안녕)\n~~~';
+   const row={q:'q',parts:[{id:'a',text}]},v=P.inspect(row,type);
+   const plan=P.flow.plan(text,P.info.analyze(row,type,v));
+   assert.equal(plan.rows.filter(r=>r.media?.role==='message').length,3);
+   assert(!plan.groups.some(g=>g.kind==='code'));
+ }
+ // An unusual status panel must not suppress the independent end check.
+ for(const heading of ['점검','점검 보고서'])for(const bar of ['｜','─'])for(const translated of ['', ' *(잘했어.)*']){
+   const doc='~~~\n# '+heading+'\n장소: 공원\n시간: 낮\n평가: 완료\n비고: 인용\n**봄**｜"출발해."\n~~~';
+   const pre='~~~상태창\n📅 2030/05/05 | 12:30\n👥 | 공원\n(추가 상태)\n~~~\n\n';
+   const post='\n\n*구름은 종이를 접으며 고개를 끄덕였다.*\n\n**봄**'+bar+'\n"Good job."'+translated+'\n\n*둘은 집으로 돌아갔다.*';
+   const text=pre+doc+post,row={q:'q',parts:[{id:'a',text}]};
+   assert.equal(P.view(row,P.inspect(row,'report')).map(p=>p.text).join('').trim(),doc);
+   assert.equal(row.parts[0].text,text);
+   for(const tail of ['비고: 기록 끝','> *구름은 고개를 끄덕였다.*',doc]){
+     const sample={q:'q',parts:[{id:'a',text:doc+'\n\n'+tail}]};
+     assert(P.view(sample,P.inspect(sample,'report')).map(p=>p.text).join('').includes(tail));
+   }
+ }
+ const note='[//]: # (Never describe character actions.)';
+ for(const [prefix,keep] of [['~~~\nexample.txt\n~~~',false],['마크다운 문법 예시',true]]){
+   const row={q:'q',parts:[{id:'a',text:prefix+'\n\n'+note+'\n\n뒷부분'}]};
+   const body=P.view(row,P.inspect(row,'pc')).map(p=>p.text).join('');
+   assert.equal(body.includes(note),keep);assert(body.endsWith('뒷부분'));assert(row.parts[0].text.includes(note));
+ }
+}
 // Presentation preferences must be independent of both room IDs and archives.
 {
  const start=js.indexOf('const appearance=(()=>{'),end=js.indexOf('// Plans are keyed',start);
  assert(start>0&&end>start);
- const source=js.slice(start,end).replace('entrance(m);','themes.get(key(m)).opening();').replace('return {tile,tint,theme,load,control,start,act,change,dismiss,stop,react,bind,paint}',
+ const source=js.slice(start,end).replace('entrance(m);','themes.get(key(m)).opening();').replace('return {tile,tint,save,theme,load,start,act,stop,react,bind,paint}',
    'return {theme,load,active,save,quiet,run,themes}');
  const session={},db=new Map(),screen={reduced:false},calls=[];
  const style=Function('session','window','GM_getValue','Vault','RoomOwner','find','const paths={},ctx=()=>null,box={querySelector:find};'+source+';return appearance')(
@@ -1390,16 +1538,81 @@ async function checkArchive(){
  a.look.mode='plain';style.save(a);
  assert(!style.active(visit('room3',one)));assert(style.active(visit('room3',two)));
  a.look.mode='theme';a.look.play='always';style.save(a);
- visit('room1',one);visit('room2',one);assert.equal(calls.length,4);
- screen.reduced=true;visit('room1',one);assert.equal(calls.length,4);
+ visit('room1',one);visit('room2',one);assert.equal(calls.length,2);
+ screen.reduced=true;visit('room1',one);assert.equal(calls.length,2);
  screen.reduced=false;a.look.play='never';style.save(a);visit('room1',one);
- assert.equal(calls.length,4);style.run(a,true);assert.equal(calls.length,5);
- a.look.still=true;style.run(a,true);assert.equal(calls.length,5);
+ assert.equal(calls.length,2);style.run(a,true);assert.equal(calls.length,3);
+ a.look.still=true;style.run(a,true);assert.equal(calls.length,3);
  a.look.still=false;a.look.play='once';a.look.skin='cracker';a.look.speed=1.5;style.save(a);
- const otherSkin=visit('room2',one);assert.equal(calls.length,6);assert.equal(otherSkin.look.speed,1.5);
- assert.equal(visit('room1',one).look.skin,'cracker');assert.equal(calls.length,6);
+ const otherSkin=visit('room2',one);assert.equal(calls.length,4);assert.equal(otherSkin.look.speed,1);
+ assert.equal(visit('room1',one).look.skin,'cracker');assert.equal(calls.length,4);
  assert.equal(visit('room1',two).look.skin,'spring');
  visit('unverified',null);assert.equal(db.size,2);
  for(const key of db.keys())assert(!key.startsWith('crackHistory.'));
 }
+// The comment builder has no record argument. Exercise migration before
+// preferences are initialized, without contacting a site or starting the reader.
+{
+ const unit=js.slice(js.indexOf('  const Support='),js.indexOf('  function settings(save=false)'));
+ assert.equal(js.split('https://m.cafe.daum.net/').length,2);
+ assert(!/fetch\(|sendBeacon|XMLHttpRequest|console\./.test(unit));
+ assert(unit.includes('target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"')&&!unit.includes('post.disabled'));
+ const run=(store,source=unit)=>Function('release','window','trial','storageKey','localStorage','GM_listValues','GM_getValue','GM_setValue',
+   'const lifetime=new AbortController();'+source.replace('return {version,init,home','return {issues,comment,due,catalog,recent,clearErrors,version,init,home')+';return Support')(
+   {version,candidate:'RC3',build:'T10'},{addEventListener(){}},false,'old',{getItem:()=>null},()=>[...store.keys()],(k,d)=>store.get(k)??d,(k,v)=>store.set(k,v));
+ const desk=run(new Map());
+ assert.equal(desk.version,version);
+ desk.issues.forEach((x,i)=>{
+   assert(Number.isSafeInteger(x.no)&&x.no>0&&(!i||desk.issues[i-1].no>x.no));
+   assert((/^\d+\.\d+\.\d+(?: RC\d+ · T\d+)?$/.test(x.target)&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)));
+ });
+ assert.equal(desk.comment('read',0,0,0),'[모아봄 0.9.1 RC3 · T10] MB-COL-01\n글 읽기 · 글이 빠졌어요');
+ assert.equal(new Set(desk.catalog.map(x=>x[0])).size,desk.catalog.length);
+ const owner={},other={};
+ for(let n=0;n<12;n++)desk.observe(owner,'MB-ERR-SAVE-01');
+ assert.equal(desk.recent().length,8);
+ assert(desk.comment('collect',4,0,0,null,owner).includes('MB-ERR-SAVE-01'));
+ assert(!desk.comment('collect',4,0,0,null,other).includes('MB-ERR-'));
+ desk.resolved(owner);assert.equal(desk.recent().at(-1).retry,'성공');
+ assert(!desk.comment('collect',4,0,0,null,owner).includes('MB-ERR-'));
+ desk.clearErrors();assert.equal(desk.recent().length,0);
+ const simulated=unit.replace(/const issues=\[[\s\S]*?\];/,"const issues=[{no:3,target:'0.9.1 RC3 · T10',date:'2026-01-01'}];");
+ for(const previous of ['', '{}']){
+   const store=new Map(),app=run(store,simulated);
+   app.init(previous);assert.equal(!!app.due(),!!previous);
+   assert.equal(store.size,1);
+   const history=JSON.parse(store.get('moabom.news.v1'));
+   assert.deepEqual(history,{floor:previous?0:3,shown:0});
+ }
+}
 checkArchive().then(()=>console.log('Moabom '+version+' OK',files)).catch(err=>{console.error(err);process.exitCode=1});
+
+assert(!js.includes("btn('castOpen').click()"));
+assert(!js.includes("r.key.slice(-6)")&&!js.includes("💌 모아봄 소식지"));
+for(const s of ['function candidatePage()', 'function collectionHead(', 'function themeControls(', 'function ruleLabels(', 'function drawer(root,diary)', '이름을 확인할 수 없는 이전 설정', 'id=post href=', "choice('browser'", "choice('place'",'삼성 인터넷'])assert(js.includes(s),s);
+
+assert(js.includes('dialog.night header{background:var(--sheet)}'));
+assert.equal(JSON.parse(js.match(/const phrases=(\[[\s\S]+?\]);\s*const progressNumber=/)[1]).length,20);
+assert(!js.includes('rotateTip')&&!js.includes('문구 멈춤')&&js.includes('if(changed&&!still)text.animate'));
+
+// Render every phase even if the stored book normally loads before first paint.
+{
+ const start=js.indexOf('const phrases=['),end=js.indexOf('let tips;',start);
+ assert(start>0&&end>start);
+ const view=Function('ui','B','esc',js.slice(start,end)+';return loadingView')(ui,ui.btn,ui.esc);
+ assert.doesNotMatch(js,/<svg class=brand\b|#7964d5|M6 12q8 0 11 5v11/i);
+ assert.equal(js.match(/data:image\/png;base64,/g).length,1);
+ assert(js.includes('loadingView(p,!!s.book)')&&js.includes(':progressView())'));
+ assert(js.includes('header:has(>.collectMark){min-height:45px}')&&js.includes('header .collectMark{')&&js.includes('#app .collectStack>.collectMark{')&&!js.includes('#app .collectMark{'));
+ assert(sample.header.includes(ui.logo)&&ui.logo.includes('class=collectMark'));
+ for(const [phase,title] of [['auto','저장한 기록을 여는 중'],['scan','사용한 단축어를 찾고 있어요'],['wait','기록을 모으는 중']]){
+  for(const stored of [false,true]){
+   const html=view(phase,stored);
+   assert.equal(html.split(ui.logo).length,2,phase);
+   assert(html.replace(/<\/?span>/g,'').includes('<h2>'+title+'</h2>')&&html.includes('id=live role=status'));
+   assert.equal(html.includes('class=collectTips'),phase==='wait');
+   assert.equal(html.includes('data-a="halt"'),phase!=='auto');
+   assert.equal(html.includes('data-a="manual"'),!stored&&phase!=='wait');
+  }
+ }
+}
