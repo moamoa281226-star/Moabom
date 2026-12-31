@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         모아봄
 // @namespace    local.crack.history
-// @version      0.9.0.10
+// @version      0.9.0.11
 // @description  크랙 채팅방의 일기와 다양한 기록을 모음집별로 모아 읽습니다.
 // @author       moamoa281226-star
 // @homepageURL  https://github.com/moamoa281226-star/Moabom
@@ -15,7 +15,7 @@
 // @grant        GM_listValues
 // @grant        GM_deleteValue
 // ==/UserScript==
-// 모아봄 0.9.1 RC3 · 시험판 · T10
+// 모아봄 0.9.1 RC3 · 시험판 · T11
 
 // CrackShelf 0.18.4 분리본 CrackShelf-Collector.js의
 // page11, scan(history), role9, content9를 바탕으로 작성.
@@ -33,7 +33,7 @@
   try{
 (function moabom(trial,GM_getValue,GM_setValue){
   'use strict';
-  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T10'});
+  const release=Object.freeze({version:'0.9.1',channel:'시험판',candidate:'RC3',build:'T11'});
   const releaseName='모아봄 '+release.version+' '+release.candidate+' · '+release.channel+' · '+release.build;
   const room = () => location.origin === 'https://crack.wrtn.ai'
     && location.pathname.match(/\/episodes\/([a-f\d]{24})(?:\/|$)/i)?.[1] || '';
@@ -13038,7 +13038,7 @@ function parse(field,known){
 
   // Installation-wide, never part of the content archive.
   const Updates=(()=>{
-    const running='0.9.0.10';
+    const running='0.9.0.11';
     const install='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.user.js';
     const endpoint='https://raw.githubusercontent.com/moamoa281226-star/Moabom/main/Moabom.version.json';
     const key='moabom.updates.v1.',day=86400000,hour=3600000;
@@ -13070,10 +13070,29 @@ function parse(field,known){
     }
     function offer(manual=false){
       const floor=get('floor');if(valid(floor)&&compare(floor,running)>0)return;
-      const c=cache(),skip=memory.get('later')||get('later');
+      const c=cache(),skip=deferred();
       if(!c||age(c.time)>=day||compare(c.version,running)<=0)return;
       if(!manual&&(!enabled()||valid(skip?.version)&&compare(skip.version,c.version)===0&&age(skip.time)<day))return;
       return c.version
+    }
+    function deferred(){
+      return [get('later'),memory.get('later')].filter(x=>valid(x?.version)&&age(x.time)<day).sort((a,b)=>b.time-a.time)[0]
+    }
+    // The launcher only consumes the same snapshot as the home. Never poll the network here.
+    let badge,expiry;
+    function refresh(){
+      clearTimeout(expiry);
+      const version=offer();
+      badge?.(!!version);
+      const wait=Math.min(...[cache(),deferred()].map(x=>day-age(x?.time)).filter(x=>x>0));
+      if(Number.isFinite(wait))expiry=setTimeout(()=>{refresh();resume?.()},wait+1)
+    }
+    function watch(fn){
+      if(trial)return;
+      badge=fn;
+      const floor=get('floor');
+      if(!valid(floor)||compare(running,floor)>0)put('floor',running);
+      refresh()
     }
     async function query(){
       const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),5000);
@@ -13115,10 +13134,10 @@ function parse(field,known){
         }catch{failed=true;put('failed',true)}
       }
       pending=Promise.resolve().then(()=>navigator.locks?.request?navigator.locks.request(key+'check',task):task())
-        .catch(()=>{failed=true}).finally(()=>{pending=null;liveCheck=null});
+        .catch(()=>{failed=true}).finally(()=>{pending=null;liveCheck=null;refresh()});
       return pending
     }
-    const notice='GitHub에서 공개 버전 정보만 확인해요. 접속 IP 등이 전달될 수 있어요. 설정 → 프로그램 정보에서 자동 확인을 끌 수 있어요.';
+    const notice='새 버전을 알려 드리기 위해 홈에서 하루 한 번 GitHub의 공개 버전만 확인해요. 성공 후 24시간이 지나면 다시 확인해요. 대화와 기록은 보내지 않지만 접속 IP 등은 전달될 수 있어요. 자동으로 설치하지 않으며 Tampermonkey 자체 업데이트는 별도예요.';
     const button=(id,t)=>'<button type="button" data-update="'+id+'">'+t+'</button>';
     const link='<a href="'+install+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">업데이트하러 가기</a>';
     const help='<details><summary>설치 주소와 도움말</summary><p>열리지 않으면 설치 주소를 복사해 Tampermonkey를 사용하는 브라우저에서 열어 주세요. 코드만 보일 수도 있어요.</p>'+
@@ -13144,7 +13163,7 @@ function parse(field,known){
       const result=pending?'확인 중…':failed||get('failed')?'확인하지 못했어요. 연결이나 브라우저 제한을 확인하세요.':
         !c?'확인 기록이 없어요.':age(c.time)>=day?'다시 확인해 주세요.':v?'새 버전이 있어요.':'더 높은 배포 버전이 없어요.';
       el.innerHTML='<h3>업데이트 확인</h3><small>현재 실행 중 '+running+(c?' · 배포 버전 '+c.version+'<br>마지막 성공 '+new Date(c.time).toLocaleString('ko-KR'):'')+
-        '</small><p>'+result+'</p><small>'+notice+' 관리자 자체 업데이트 설정은 바뀌지 않아요.</small>'+
+        '</small><p>'+result+'</p><small>'+notice+'</small>'+
         button('auto','자동 확인 '+(enabled()?'끄기':'켜기'))+button('check',failed||get('failed')?'다시 확인':'업데이트 확인')+
         (v||!c||failed||get('failed')||age(c.time)>=day?link+guide+help:'');
       if(focus)el.querySelector('[data-update='+focus+']')?.focus({preventScroll:true});
@@ -13152,7 +13171,7 @@ function parse(field,known){
         if(id==='auto'){
           const off=enabled();
           memory.set('off',off);const ok=put('off',off);
-          settings(el,id);if(!ok)el.insertAdjacentHTML('afterbegin','<p>설정을 저장하지 못했어요.</p>');return
+          refresh();settings(el,id);if(!ok)el.insertAdjacentHTML('afterbegin','<p>설정을 저장하지 못했어요.</p>');return
         }
         if(pending)return;
         put('seen',true);
@@ -13163,7 +13182,7 @@ function parse(field,known){
     // One view owns the listeners. A replacement home can join an outstanding check.
     let dispose,resume;
     function leave(){dispose?.();dispose=resume=null}
-    function home(host,ready){
+    function home(host,ready,preferences){
       leave();
       if(trial||!host)return;
       const control=new AbortController(),{signal}=control,scroll=host.parentElement;
@@ -13184,7 +13203,7 @@ function parse(field,known){
       }
       resume=schedule;
       function settle(){quietUntil=performance.now()+180;schedule(190)}
-      function resetInput(){keys.clear();fingers.clear();settle()}
+      function resetInput(){keys.clear();fingers.clear();refresh();settle()}
       listen(window,'pointerdown',e=>fingers.add(e.pointerId));
       for(const type of ['pointerup','pointercancel'])listen(window,type,e=>{fingers.delete(e.pointerId);settle()});
       listen(window,'keydown',e=>keys.add(e.code||e.key));
@@ -13234,7 +13253,7 @@ function parse(field,known){
           if(id!=='later'||!visible()||offer()!==version)return;
           const record={version,time:now()};
           if(!put('later',record))memory.set('later',record);else memory.delete('later');
-          shown='';slot.remove();schedule()
+          shown='';slot.remove();refresh();schedule()
         })
       }
       function request(manual){
@@ -13245,9 +13264,7 @@ function parse(field,known){
         if(!visible()||busy||keys.size||fingers.size||scroll.scrollTop>1)return;
         const wait=quietUntil-performance.now();
         if(wait>0){schedule(Math.ceil(wait));return}
-        if(panel.isConnected&&panel.classList.contains('releaseIntro')){
-          if(!enabled())panel.remove();else return
-        }
+        if(introducing){expose();return}
         const version=offer();
         if(version){render(version);return}
         if(enabled()&&!started&&checking()){
@@ -13257,24 +13274,43 @@ function parse(field,known){
         if(panel.isConnected)slot.remove();
         Support.home(host)
       }
-      if(enabled()&&!offer()&&get('seen')!==true){
-        panel.className='releaseCard releaseIntro';
-        panel.innerHTML='<strong>새 버전 자동 확인</strong><small>다음 홈부터 하루 한 번 '+notice+'</small>'+button('check','지금 확인')+button('off','자동 확인 끄기');
-        host.prepend(panel);
-        bind(panel,id=>{
-          if(id==='off'){memory.set('off',true);put('off',true);panel.remove();schedule();return}
-          put('seen',true);panel.remove();reserve();request(true)
-        });
-        frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>{
-          if(visible()&&panel.isConnected&&scroll.scrollTop<5)put('seen',true)
-        })});
+      const introducing=enabled()&&get('seen')!==true;
+      let acknowledged=false;
+      function exposed(){
+        if(!visible()||!panel.isConnected||!enabled())return false;
+        const p=panel.getBoundingClientRect(),v=scroll.getBoundingClientRect();
+        if(!p.width||!p.height||p.top<Math.max(0,v.top)-1||p.bottom>Math.min(innerHeight,v.bottom)+1||p.left<0||p.right>innerWidth+1)return false;
+        const root=panel.getRootNode();
+        return [p.left+8,p.right-8].every(x=>panel.contains(root.elementFromPoint(x,p.top+p.height/2)))
+      }
+      let exposure;
+      function expose(){
+        clearTimeout(exposure);
+        if(!acknowledged&&exposed())exposure=setTimeout(()=>{
+          if(exposed())acknowledged=put('seen',true)
+        },650)
+      }
+      if(introducing){
+        panel.className='releaseIntro';
+        panel.innerHTML='<span>다음부터 GitHub에서 새 버전을 확인해요.</span>'+button('preferences','설정에서 끄기');
+        const anchor=host.querySelector('.shelfTitle');
+        host.insertBefore(panel,anchor);
+        panel.querySelector('button').onclick=()=>{if(visible())preferences()};
+        const observer=new IntersectionObserver(expose,{root:scroll,threshold:[0,1]});
+        observer.observe(panel);
+        signal.addEventListener('abort',()=>{clearTimeout(exposure);observer.disconnect()},{once:true});
+        listen(document,'visibilitychange',expose);
+        listen(scroll,'scroll',expose);
+        listen(window,'resize',expose);
+        frame=requestAnimationFrame(expose);
+        Support.home(host);
         return
       }
       if(enabled()&&(checking()||offer()))reserve();
       if(pending&&liveCheck)liveCheck=visible;
       frame=requestAnimationFrame(evaluate)
     }
-    return {home,settings,leave,recheck:()=>resume?.()}
+    return {home,settings,leave,watch,refresh,recheck:()=>resume?.()}
   })();
 
   // Editorial desk. The only release-specific content lives here, newest first.
@@ -13906,11 +13942,11 @@ function history(){
       lock=true;
       try{fn()}finally{
         outer.style.display=active?'block':'none';
-        try{if(!trial&&valid(bound,node))node.focus({preventScroll:true})}finally{lock=false}
+        try{if(!trial&&valid(bound,node)){Updates.refresh();node.focus({preventScroll:true})}}finally{lock=false}
       }
     }
     function bind(s){
-      if(s===bound&&node?.isConnected)return;
+      if(s===bound&&node?.isConnected){Updates.refresh();return}
       bound=s;cancel();
       if(trial){node=host;return}
       node=null;shadow.replaceChildren();
@@ -13918,8 +13954,13 @@ function history(){
       const b=node=document.createElement('button');
       b.id='moabom-launch';b.type='button';
       b.setAttribute('aria-label','모아봄 열기');
-      b.style.cssText='all:initial;box-sizing:border-box;display:grid;place-items:center;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;width:44px;height:44px;border-radius:50%;background:#86d7ff;color:#093957;box-shadow:inset 0 0 0 1.5px #156189,0 3px 12px #14395038';
-      b.innerHTML='<svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>';
+      b.style.cssText='all:initial;box-sizing:border-box;display:grid;place-items:center;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;width:44px;height:44px;border-radius:50%;color:#093957';
+      b.innerHTML='<span aria-hidden="true" style="pointer-events:none;display:grid;place-items:center;position:relative;width:32px;height:32px;border-radius:50%;background:#86d7ff;box-shadow:inset 0 0 0 1.5px #156189,0 2px 6px #14395038"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg><i style="position:absolute;right:0;top:0;width:7px;height:7px;background:#c72f37;border-radius:50%;box-shadow:0 0 0 1.5px white" hidden></i></span>';
+      Updates.watch(on=>{
+        if(node!==b)return;
+        b.querySelector('i').hidden=!on;
+        b.setAttribute('aria-label',on?'모아봄 열기 · 새 버전 있음':'모아봄 열기')
+      });
       b.onfocus=()=>{b.style.outline='2px solid #126392';b.style.outlineOffset='2px'};
       b.onblur=()=>{b.style.outline=''};
       b.onpointerdown=e=>{
@@ -13956,6 +13997,10 @@ function history(){
       };
       shadow.append(b);outer.style.display='block';
       if(!outer.isConnected)document.body.append(outer)
+    }
+    if(!trial){
+      for(const name of ['focus','pageshow'])window.addEventListener(name,Updates.refresh);
+      document.addEventListener('visibilitychange',Updates.refresh)
     }
     return {bind,open:s=>open(s,node),close,hide:()=>{outer.style.display='none'},reset:()=>save(null)}
   })();
@@ -18642,6 +18687,8 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app.dark:is(.rcWarm,.bakedPrefs) .releaseCard{background:#403231;color:#fff4ec}
 #app .releaseCard a{background:#583ca1;color:#fff;font-weight:bold;text-decoration:none}
 #app:is(.rcWarm,.bakedPrefs) .releaseCard a{background:#804128;color:#fff}
+#app .releaseIntro{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;line-height:1.45;word-break:keep-all;margin:8px 0;color:var(--ink)}
+#app .releaseIntro button{flex:none;font:inherit;color:inherit;text-decoration:underline;min-height:44px;padding:4px;background:transparent}
 #app .releaseSlot{--rail:112px;margin-bottom:14px;min-height:var(--rail);flex:none}
 #app .homeSummary,#app .releaseOffer .releaseLine{min-height:var(--rail);display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;box-sizing:border-box;flex-direction:column;width:100%}
 #app .homeSummary{border-radius:16px;background:var(--soft);color:var(--ink);font-size:14px;text-align:center}
@@ -18651,7 +18698,7 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app .releaseCard.releaseOffer{display:block;padding:0;margin:0}
 #app .releaseVersion{display:flex;flex-direction:column;min-width:0;text-align:center;font-size:15px;line-height:1.4}
 #app .releaseVersion small{font-size:12px;line-height:1.45}
-#app .releaseActions{display:flex;gap:6px;justify-content:center;align-items:center}
+#app .releaseActions{display:flex;gap:8px;justify-content:center;align-items:center}
 #app .releaseActions :is(button,a){padding:6px 9px;min-width:44px;font-size:14px;letter-spacing:-.03em}
 #app .releaseMore{padding:8px 16px 16px}
 #app .releaseMore[hidden]{display:none}
@@ -18676,7 +18723,16 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app .collectionHead.rcHead button[data-a] svg{display:block;width:19px;height:19px}
 #app .collectionHead.rcHead button.room{display:block;min-width:0;flex:1;text-align:left;font-size:17px;font-weight:700;padding:0 4px;text-overflow:ellipsis;overflow:hidden}
 #app .collectionHead.rcHead button.room:not(.cut){white-space:normal;overflow:auto;overflow-wrap:anywhere}
-#app .readerDock:not(:has(>.toTop:only-child)){grid-template-columns:repeat(3,minmax(0,1fr))}
+#app main>section .readerDock:not(:has(>.toTop:only-child)){grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#app main>section .readerDock .toTop:not(:only-child){display:inline-flex}
+#app main>section .readerDock .toTop[aria-disabled=true]{opacity:.52;cursor:default}
+#app main>section .readerDock:not(:has(>.toTop:only-child)) button{padding-inline:0;min-width:0}
+#app main>section .readerDock:not(:has(>.toTop:only-child)) svg{display:none}
+#app aside :is(.search,.field):has(>input[type=search]){border:1px solid var(--field-edge)!important;background:var(--field-bg);color:var(--field-fg);gap:8px}
+#app aside :is(.search,.field):has(>input[type=search]):focus-within{outline:2px solid var(--field-fg);outline-offset:2px}
+#app:is(#app) aside :is(.search,.field)>input[type=search]{border:0!important;outline:none!important;box-shadow:none!important;appearance:none;min-height:44px}
+#app .fullName[role=button]{cursor:pointer}
+#app .fullName[role=button]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 #app .far>.readerDock:not(:has(>.toTop:only-child)){grid-template-columns:repeat(4,minmax(0,1fr))}
 #app .readerDock button{min-height:44px}
 #app .reader .title.compact.mobileTitle,#app.solo .top.mobileTitle{display:grid;grid-template-columns:44px minmax(0,1fr) repeat(3,44px);gap:6px;padding:4px 8px;margin:0;align-items:center;min-height:53px;flex:none}
@@ -18816,11 +18872,16 @@ sheet.textContent="*{box-sizing:border-box}\n:host{font:15px/1.55 Pretendard,\"M
 #app :is(.panel,.rcCard,aside,#recordTools) :focus-visible,#app :is(input,select,textarea):focus{outline:2px solid var(--ring)!important;outline-offset:-3px}
 #app :is(.panel,.rcCard){max-height:calc(100% - 12px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;scroll-padding-block:12px}
 #app .panel button{min-height:44px;min-width:44px}
+#app .rcSettings .settings section.archiveCard{background:transparent!important;color:inherit!important;border:0;border-radius:0;box-shadow:none;padding:14px 4px;line-height:1.6;overflow-wrap:anywhere}
+#app .settings section.archiveCard+.archiveCard{border-top:1px solid var(--field-edge)}
+#app .rcSettings .settings .archiveNote:empty{display:none}
+#app .settings .restoreTotals{border-inline-start:3px solid var(--field-edge);padding-inline:12px}
+#app .settings .archiveCard .wrap{gap:8px;flex-wrap:wrap}
 #app .panel .writerActions{position:static}
 #app .reader .title.compact.mobileTitle,#app.solo .top.mobileTitle,#app .collectionHead.rcHead{gap:8px}
 #app main>section .mobileTitle:is(.top,.title) :is(b,h1).serial{padding:0;min-width:0;white-space:normal;overflow:visible}
-#app main .mobileTitle .serial>.fullName{display:flex;gap:4px;align-items:center;justify-content:start;width:100%;min-width:0;padding:0;min-height:44px;white-space:nowrap;color:inherit;font:inherit;text-align:left;background:none}
-#app .top.mobileTitle .fullName span{position:static;transform:none;font:inherit;letter-spacing:inherit}
+#app main .mobileTitle .serial>.fullName{display:flex;gap:4px;align-items:center;justify-content:start;width:100%;min-width:0;padding:0;min-height:44px;white-space:nowrap;color:inherit;font:inherit;text-align:left;background:none;position:static;transform:none}
+#app .top.mobileTitle .fullName,#app .top.mobileTitle .fullName span{position:static;transform:none;font:inherit;letter-spacing:inherit}
 #app:is(.night,.dark) .panel>.row:first-child{background:var(--panel)!important}
 #app:is(.night,.dark) aside :is(.search,label,div):has(>input:not([type=checkbox])){background:var(--field-bg)!important;border-color:var(--field-edge)!important;color:var(--field-fg)!important}
 #app:is(.night,.dark) .endNav small{color:var(--hint)}
@@ -19906,7 +19967,7 @@ const phrases=[
           (m.unknownRules?'<p>이름을 확인하지 못한 기존 설정 '+m.unknownRules+'개는 그대로 유지해요.</p>':'')+
           (body||'<p class=empty>이 방에서 사용한 단축어를 찾지 못했어요.</p>')+
           (session.book||!session.folioScan||!session.folioScan.full||!body?B('lookupAnswers',!body&&session.folioScan?.full?'다시 찾기':'이전 대화까지 찾기','search'):'')+
-          (!m.only?B(session.book?'typed':'manual','일기 단축어 직접 관리'):'')+B('cancelSelection','이번 선택 취소')+'</div>'+
+          B('cancelSelection','이번 선택 취소')+'</div>'+
           '<div class=go><small class=choiceTotal role=status>'+esc(plan.text)+'</small>'+B('apply',plan.n||!plan.patch.length?'선택한 답변 모으기':'설정 저장','','primary',false,!plan.patch.length||plan.conflict)+'</div>')
       }
       function answerParts(x){
@@ -20353,22 +20414,45 @@ const phrases=[
       }
       // Measure after highlights and type styles. Move the same nodes so a
       // title stays searchable and the editor always receives the full value.
+      let titleObserver;
       function readerTitle(el,text,numbered){
         if(!el)return;
         const suffix=numbered&&text.match(/ (\d{2,})$/);
-        const b=document.createElement('button');
-        el.classList.add('serial');b.type='button';b.className='fullName';
-        b.setAttribute('aria-label',text);b.setAttribute('aria-expanded','false');b.title=text;
+        const b=document.createElement('span');
+        el.classList.add('serial');b.className='fullName';
+        b.title=text;
         const part=document.createElement('span');part.className='shortName';
         part.textContent=suffix?text.slice(0,suffix.index):text;b.append(part);
         if(suffix){
           const n=document.createElement('span');n.className='episode';n.textContent=suffix[1];b.append(n)
         }
         el.replaceChildren(b);
+        const bar=el.closest('.mobileTitle');
+        let width=-1;
+        function measure(force){
+          if(!el.isConnected||!bar.clientWidth)return;
+          if(!force&&width===bar.clientWidth)return;
+          width=bar.clientWidth;
+          const open=b.getAttribute('aria-expanded')==='true';
+          if(open)b.setAttribute('aria-expanded','false');
+          if(part.scrollWidth>part.clientWidth||b.scrollWidth>b.clientWidth){
+            b.setAttribute('role','button');b.tabIndex=0;b.setAttribute('aria-label',text);
+            b.setAttribute('aria-expanded',String(open))
+          }else for(const k of ['role','tabindex','aria-label','aria-expanded'])b.removeAttribute(k)
+        }
+        titleObserver?.disconnect();
+        titleObserver=new ResizeObserver(()=>measure(false));titleObserver.observe(bar);
+        measure(true);
+        document.fonts?.ready.then(()=>measure(true));
         b.onclick=e=>{
           e.stopPropagation();
+          if(!b.hasAttribute('aria-expanded'))return;
           b.setAttribute('aria-expanded',String(b.getAttribute('aria-expanded')!=='true'));
-          b.closest('.mobileTitle').scrollTop=0
+          bar.scrollTop=0
+        };
+        b.onkeydown=e=>{
+          if(!b.hasAttribute('role')||!['Enter',' '].includes(e.key))return;
+          e.preventDefault();e.stopPropagation();if(!e.repeat)b.click()
         }
       }
       function fitHeading(article){
@@ -20551,6 +20635,11 @@ const phrases=[
           scroll.scrollTop=m.homeY||0;
           const host=find('.home');
           const live=()=>reader.open&&st?.multi===m&&m.page==='home'&&!st.settings&&!st.pick&&!layer.inert&&!run?.busy&&!tree.querySelector('#storageNote')&&session===s&&room()===s.id;
+          const preferences=()=>{
+            st.directSettings=true;st.settings=true;st.sub=6;draw();
+            const toggle=app.querySelector('#releaseInfo [data-update=auto]');
+            toggle?.focus({preventScroll:true});toggle?.scrollIntoView({block:'center'})
+          };
           const alert=m.error||s.error;
           if(s.collectionResult)Support.clearBanner();
           else{
@@ -20568,9 +20657,9 @@ const phrases=[
                 if(!host.isConnected||!reader.open||st?.multi!==m||session!==s)return;
                 m.dismissedError=s.error;m.error='';s.restoreReceipt='';
                 for(const notice of notices)notice.remove();
-                ok.remove();Updates.home(host,live)
+                ok.remove();Updates.home(host,live,preferences)
               }
-            }else Updates.home(host,live)
+            }else Updates.home(host,live,preferences)
           }
           scroll.onscroll=()=>{if(scroll.isConnected)m.homeY=scroll.scrollTop}
         }
@@ -20600,7 +20689,13 @@ const phrases=[
             snapshotWidth(article);
             if(article.mbView.settled==null)captureLine(m,article,key)
           }
-          const syncTop=()=>article.parentElement.classList.toggle('far',article.scrollTop>Math.min(article.clientHeight*.65,360));
+          const syncTop=()=>{
+          const far=article.scrollTop>Math.min(article.clientHeight*.65,360),owner=article.parentElement;
+          if(!owner)return;
+          owner.classList.toggle('far',far);
+          const top=owner.querySelector('.readerDock .toTop');
+          if(top&&top.getAttribute('aria-disabled')!==String(!far))top.setAttribute('aria-disabled',String(!far))
+        };
           syncTop();
           for(const event of ['wheel','touchstart','pointerdown','keydown'])article.addEventListener(event,()=>{if(m.page==='list'&&article.isConnected)m.intent=m.q},{passive:true});
           article.onscroll=()=>{
@@ -20982,7 +21077,7 @@ const phrases=[
         }
         if(starAction&&s.stale)return toast('다른 탭에서 변경했어요. 새로고침한 뒤 다시 시도하세요.');
         if(k==='diaryBin'){st.pickFrom=m.page;st.multi.page='diary';return recordAction('recordBin')}
-        if(k==='toTop'){const el=find('article');el.scrollTop=0;position(m,el);return}
+        if(k==='toTop'){const el=find('article');if(!el.parentElement.classList.contains('far'))return;el.scrollTop=0;position(m,el);return}
         if(k==='stars'){m.stars=!m.stars;return go('list',{q:null,scroll:0,job:null})}
         if(k==='multi'){m.selecting=!m.selecting;m.selected.clear();m.fold=false;return show()}
         if(k==='gather')return startOrganizing(rows().filter(r=>m.selected.has(r.q)),'list');
@@ -21766,18 +21861,20 @@ const phrases=[
       if(st.archiving)return note;
       if(plan){
         const x=plan.summary,n=plan.stats;
-        return '<section class="archiveCard"><h3>복원 전 확인</h3><p>'+esc(new Date(plan.date).toLocaleString('ko-KR'))+'에 만든 백업</p>'+
-          '<p>채팅방 '+x.rooms+'개 · 응답 '+x.responses+'개 · 일반 기록 '+(x.records||0)+'건 · 일기 '+x.diaries+'편 (목록 제외 '+x.hidden+'편 포함)</p>'+
-          '<p><strong>현재 '+n.before+'건 + 새로 추가 '+(n.after-n.before)+'건 → 복원 후 '+n.after+'건</strong> (숨긴 글 포함)<br>새 방 '+n.newRooms+'개 · 일반 기록 추가 '+n.records+'건 · 일기 추가 '+n.added+'편<br>중복 · 일기 '+n.duplicates+'편 / 일반 기록 '+n.duplicateRecords+'건<br>보류 '+n.heldDiaries+'편</p>'+ruleDetails(plan)+
+        return '<section class="archiveCard"><h3>복원 전 확인</h3>'+
+          '<div class="restoreTotals"><b>백업에 담긴 채팅방 '+x.rooms+'개</b><br>새로 추가 '+(n.after-n.before)+'건 · 새 방 '+n.newRooms+'개<br><strong>복원 후 '+n.after+'건</strong> · 현재 '+n.before+'건 (숨긴 글 포함)</div>'+
+          ruleDetails(plan)+'<p>방별 활성 규칙 추가 '+plan.view.local.added+'개 · 기존 일기 이름 설정 추가 '+n.shortcuts+'개</p>'+
+          '<p>'+esc(new Date(plan.date).toLocaleString('ko-KR'))+' 백업 · 일반 기록 '+(x.records||0)+'건 · 일기 '+x.diaries+'편 (목록 제외 '+x.hidden+'편 포함)<br>원본 응답 '+x.responses+'개는 기록 수에 더하지 않아요.</p>'+
+          '<p>일반 기록 추가 '+n.records+'건 · 일기 추가 '+n.added+'편<br>중복 · 일기 '+n.duplicates+'편 / 일반 기록 '+n.duplicateRecords+'건<br>보류 '+n.heldDiaries+'편</p>'+
           '<p>이 기기의 수정 내용과 읽던 위치를 우선해요. 해제한 단축어에 해당하는 일기와 제외한 일기는 목록에 보이지 않을 수 있어요.</p>'+
           (archiveNotice(n)?'<p class="archiveNote">'+archiveNotice(n)+'</p>':'')+
-          '<p>'+(plan.verified?'저장된 계정 단서가 일치해요.':'저장 자료만으로 계정을 모두 확인할 수 없어요.')+' 현재 크랙 계정에서 직접 만든 파일인지 확인하세요.</p>'+
+          '<p>'+(plan.verified?'저장된 계정 단서가 일치해요.':'저장 자료만으로 계정을 모두 확인할 수 없어요.')+' 현재 크랙 계정에서 직접 만든 파일인지 확인하세요. 민감한 원문이 암호화 없이 들어 있어요.</p>'+
           '<div class="wrap">'+B('archiveCancel','취소')+B('archiveApply','확인하고 복원','','primary')+'</div></section>';
       }
-      return (retry?'':note)+'<section class="archiveCard"><h3>데이터 백업</h3><p>'+esc(downloadStatus())+'</p><p>모든 채팅방의 모음집과 기록, 일기와 편집 내용, 단축어와 읽기 설정을 한 파일로 내려받아요.</p>'+
+      return (retry?'':note)+'<section class="archiveCard"><h3>데이터 백업</h3><p>이 브라우저의 모아봄에 저장된 모든 채팅방의 기록과 수집 설정을 한 파일에 담아요.</p><p>모음집과 일기, 편집 내용과 읽기 설정도 포함해요. 다른 기기나 아직 모으지 않은 대화는 포함하지 않아요.</p><p>'+esc(downloadStatus())+'</p>'+
         B('archiveSave',phase==='export'?'백업 다시 요청':'백업 저장','',retry?'option':'primary')+
         '<p class="archiveHint">기기를 옮길 때는 이전 기기에서 백업한 파일을 새 기기에서 불러오세요. 기록과 일기 원문, 인물 정보가 암호화 없이 들어갑니다. 개인 공간에 보관하고 다른 사람과 공유하지 마세요.</p></section>'+
-        '<section class="archiveCard"><h3>데이터 복원</h3><p>이 기기의 기록을 유지하고 백업에만 있는 내용을 추가해요. 파일을 확인한 뒤 복원할 수 있어요.</p>'+
+        '<section class="archiveCard"><h3>데이터 복원</h3><p>백업 파일에 담긴 모든 방에서 이 기기에 없는 내용을 추가해요. 파일을 확인한 뒤 복원할 수 있어요.</p>'+
         (retry?note:'')+(phase==='review'?B('archiveCancel','상태 확인 후 돌아가기','','primary'):
           B('archivePick',phase==='file'?'다른 파일 선택':phase==='apply'?'다시 불러오기':'백업 불러오기','',retry?'primary':'option'))+
         '<p class="archiveHint">직접 만든 모아봄 백업 JSON 파일만 선택하세요. 최대 64MiB까지 열 수 있어요.</p></section>'+
@@ -21911,7 +22008,7 @@ const phrases=[
       const scopes=['common','local'].flatMap((id,i)=>commands(btn(id).value).map(name=>({name,local:!!i})));
       const line=(name,on,local,can,desc,i,attr)=>'<div class=keyRow><label><input type=checkbox '+attr+'="'+i+'" '+(on?'checked':'')+'><span>'+esc(name)+'<small>'+esc(desc)+'</small></span></label>'+
         (can?'<select aria-label="'+esc(name)+' 적용 범위">'+scopeOptions(local)+'</select>':'<small>이 방에만 적용</small>')+'</div>';
-      return '<h3>일기 단축어</h3><p>체크한 단축어로 일기를 모아요. 해제해도 보관한 원문은 남아요. 저장 후 오래된 대화까지 다시 찾으면 이전 답변도 확인해요.</p><p>지금은 이 방의 대화만 확인해요. 다른 방에도 적용하면 같은 단축어를 모으는 설정이 공유돼요.</p>'+
+      return (session.book?'<h3>일기 단축어</h3><p>체크한 단축어로 일기를 모아요. 해제하면 목록에서 일기가 숨겨질 수 있지만 보관한 원문은 남아요. 저장 후 오래된 대화까지 다시 찾으면 이전 답변도 확인해요.</p><p>지금은 이 방의 대화만 확인해요. 다른 방에도 적용하면 같은 단축어를 모으는 설정이 공유돼요.</p>'+
         (unknown?'<div class=missingRules><b>이름을 확인할 수 없는 이전 설정 '+unknown+'개</b><p>이번 대화에서 찾지 못했어요. 기존 설정은 유지돼요.</p><small>다른 방에도 적용 '+missing[0]+'개 · 이 방에만 적용 '+missing[1]+'개</small>'+B('findOlder','이전 대화까지 확인','refresh')+'</div>':'')+
         (choices.length?choices.map((y,i)=>{
           const other=y.pref?.on&&y.pref.target!=='diary';
@@ -21922,7 +22019,7 @@ const phrases=[
             (other?' · 현재 '+libraryUI.name(y.pref.target)+'에 모으는 중. 체크하면 앞으로 일기장에 담아요.':on?' · 현재 일기장에 모으는 중':' · 체크하면 앞으로 일기장에 담아요.');
           if(other)return '<p>'+esc(slashName(y.name))+' · '+esc(libraryUI.name(y.pref.target))+'에 모으는 중. 모을 기록 변경에서 조정하세요.</p>';return line(slashName(y.name),on,!can||y.local||!y.pref&&y.diary,can,desc,i,'data-idkey')
 
-        }).join('')+B('saveDiaryKeys','고유 단축어 설정 저장','','primary'):'<p>찾은 단축어가 없어요. 위에서 대화를 다시 찾아보세요.</p>')+
+        }).join('')+B('saveDiaryKeys','고유 단축어 설정 저장','','primary'):'<p>찾은 단축어가 없어요. 위에서 대화를 다시 찾아보세요.</p>'):option('openManual','일기 단축어 직접 입력','book')+'<p>처음 모을 때 단축어를 선택하거나 입력할 수 있어요. 이름 설정은 아래에서 관리하세요.</p>')+
         '<details '+(scopes.length?'open':'')+'><summary>같은 이름의 일기 단축어 관리</summary><p>작성자와 별개로 같은 이름의 단축어에 모두 적용돼요. 이름을 해제하면 기존 일기가 숨겨질 수 있어요. 다시 등록하면 볼 수 있어요.</p>'+
         scopes.map((x,i)=>line(x.name,true,x.local,true,choices.some(y=>slashName(y.name)===slashName(x.name))?'기존 이름 설정':'이번에 발견되지 않음',i,'data-legacy')).join('')+
         '<details><summary>발견되지 않은 이름 추가</summary><label>단축어 이름<input id=extraKey maxlength=300 placeholder="/일기"></label><select id=extraScope aria-label="추가할 이름 적용 범위">'+scopeOptions(true)+'</select></details>'+B('saveKeys','이름 설정 저장','','option')+'<p role=status id=keyNote></p></details>'
@@ -21972,8 +22069,8 @@ const phrases=[
     if(i===7)html=candidatePage();
       if(i===2)html=option('pickAnswers','답변 직접 골라 담기','list')+'<p>이번에만 담아요. 원문이 없으면 이 방의 대화를 먼저 조회해요. 고르기 전에는 저장하지 않아요.</p>'+
         (session.book?option('findOlder','이전 대화까지 확인','refresh')+'<p>이 방의 이전 대화까지 조회하고 기존 설정에 맞는 글을 저장해요.</p>':'')+
-        option('folioSetup','모을 기록 변경','set')+option('legacyKeys','일기 단축어 직접 관리','book');
-      if(i===8)html=session.book?diaryOptions():option('openManual','일기 단축어 직접 입력','book');
+        option('folioSetup','모을 기록 변경','set');
+      if(i===8)html=diaryOptions();
       if(i===3)html=option('recordBin','제외한 일기 · '+st.hiddenRows.length+'편','list')+(!trial&&session.book?option('hiddenAll','숨긴 글','list'):'')+'<h3>일기 목록 '+st.rows.length+'편</h3><p>'+esc(session.book?'마지막 수집 '+new Date(session.book.completedAt).toLocaleString('ko-KR'):'아직 수집하지 않았습니다.')+'</p>'+option('findOlder','이전 대화까지 확인','refresh')+option('guide','수집 안내 다시 보기','book')+recordIssues();
       if(i===5&&unlocked)html='<p>수집과 저장 상태를 확인할 수 있습니다. 상세 진단에는 단축어와 인물 후보가 포함됩니다. 진단 자료는 공개 댓글에 붙이지 마세요.</p>'+option('simple','진단 복사','info')+option('detail','상세 진단 복사','list')+option('file','진단 JSON 저장','box')+'<p role=status id=result></p>';
       if(i===5&&!trial)html=option('problemHelp','문제 알리기','info')+option('errorHistory','최근 오류 · 오류 기록 지우기','list')+'<p>이 브라우저에 저장되며 기기를 옮길 때 백업이 필요해요.</p>'+option('guide','기록 모으는 방법','book')+
@@ -22146,7 +22243,13 @@ const phrases=[
       }
       if(a.clientHeight)st.places.set(r.uid,measure(a));
       last=a.scrollTop;menus(true);
-      const syncTop=()=>section.classList.toggle('far',a.scrollTop>Math.min(a.clientHeight*.65,360));
+      const syncTop=()=>{
+          const far=a.scrollTop>Math.min(a.clientHeight*.65,360),owner=section;
+          if(!owner)return;
+          owner.classList.toggle('far',far);
+          const top=owner.querySelector('.readerDock .toTop');
+          if(top&&top.getAttribute('aria-disabled')!==String(!far))top.setAttribute('aria-disabled',String(!far))
+        };
       syncTop();
       a.onpointerdown=e=>{down=[e.clientX,e.clientY];drag=false};
       a.onpointermove=e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])>10)drag=true};
@@ -22972,7 +23075,7 @@ function cancelNames(){
           if(!window.confirm('같은 이름의 단축어에 적용해요. 공통 '+values[0].length+'개 · 이 방 '+values[1].length+'개. 해제한 이름의 기존 일기가 보이지 않을 수 있어요. 고유 단축어 규칙은 유지해요.'))return;
           btn('common').value=values[0].join('\n');btn('local').value=values[1].join('\n');
           settings(true);filterSaved(session);
-          if(session.settingsOK)draw();
+          if(session.settingsOK){if(!session.book)session.startup=null;draw()}
           return toast(session.settingsOK?'이름 설정 저장 완료':btn('saved').textContent)
         }
         case 'collect':case 'refresh':return collect();
@@ -23038,7 +23141,7 @@ function cancelNames(){
           if(!get('#rename')||st.renameTarget?.s!==session||session.id!==room()||st.renameTarget.id!==row?.uid||
             st.renameTarget.revision!==session.edits.version||!st.visible.includes(row.uid))return toast('대상이 달라졌어요. 일기를 다시 열어 주세요.');
           return edit(row.uid,{title:a==='auto'?'':get('#rename').value.trim()});
-        case 'toTop':{const a=get('article');a.scrollTop=0;capture();return}
+        case 'toTop':{const a=get('article');if(!a.parentElement.classList.contains('far'))return;a.scrollTop=0;capture();return}
         case 'copySource':
         case 'copy':
           try{await navigator.clipboard.writeText(a==='copySource'?c.original:row.body);dismiss();toast('본문을 복사했습니다.')}
